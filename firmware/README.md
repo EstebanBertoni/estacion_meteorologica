@@ -8,7 +8,8 @@ protocolo de intercambio: JSON de una línea por serial, delimitado por
 
 ```
 BMP180 (I2C) ──┐
-DHT22 (GPIO 2) ┴→ Arduino Nano ──UART 9600──→ ESP32 ──Wi-Fi/MQTT──→ Broker
+BH1750 (I2C) ──┼→ Arduino Nano ──UART 9600──→ ESP32 ──Wi-Fi/MQTT──→ Broker
+DHT22 (GPIO 2) ┘
 ```
 
 - El **Nano** es el nodo de adquisición: mide y valida. No tiene red.
@@ -19,7 +20,7 @@ DHT22 (GPIO 2) ┴→ Arduino Nano ──UART 9600──→ ESP32 ──Wi-Fi/MQ
 
 | Archivo | Placa | Función |
 |---|---|---|
-| `Test_Nano_sensores.ino` | Arduino Nano | Lectura BMP180 + DHT22, validación de rangos físicos, reporte de salud (`bmp_ok`, `dht_ok`). Cadencia: 3 s (mínimo del DHT22: 2 s) |
+| `Test_Nano_sensores.ino` | Arduino Nano | Lectura BMP180 + DHT22 + BH1750, validación de rangos físicos, reporte de salud (`bmp_ok`, `dht_ok`, `lux_ok`). Envía `lux` en lux. Cadencia: 3 s (mínimo del DHT22: 2 s) |
 | `Test_MQTT_buffer.ino` | ESP32 | Pasarela serial→MQTT con **buffer local en LittleFS** (log + cursor), NTP, reconexiones no bloqueantes |
 
 ## Configuración previa al flasheo
@@ -44,6 +45,9 @@ DHT22 (GPIO 2) ┴→ Arduino Nano ──UART 9600──→ ESP32 ──Wi-Fi/MQ
 | GND | GND | **Obligatorio**: referencia común |
 
 - BMP180: I2C (SDA/SCL a A4/A5 del Nano), alimentación 3.3/5 V según módulo
+- BH1750: comparte I2C (A4/A5), dirección `0x23` con ADDR a GND (si ADDR
+  queda a 3.3 V usa `0x5C`). Alimentación 3.3 V del módulo; modo continuo
+  de alta resolución, ~1 lux de resolución
 - DHT22: datos al GPIO 2 del Nano, resistencia pull-up de 10 kΩ entre
   datos y VCC (muchos módulos la traen integrada)
 
@@ -75,11 +79,12 @@ medición → encolar en flash → publish() → si OK: avanzar cursor
 | PubSubClient | 2.8 | ESP32 (MQTT) |
 | Adafruit BMP085 | 1.x | Nano (driver del BMP180) |
 | DHT sensor library | 1.4.x | Nano (DHT22) |
+| BH1750 (claws/BH1750) | 1.x | Nano (BH1750, `readLightLevel()` en lux) |
 
 ## Verificación post-flasheo
 
 1. Monitor serie del Nano (9600): un JSON por línea cada 3 s con
-   `bmp_ok`/`dht_ok`
+   `bmp_ok`/`dht_ok`/`lux_ok` y la clave `lux` (null si el sensor falló)
 2. Monitor serie del ESP32 (115200): `[FS] LittleFS OK`, `[MQTT] Conectado`,
    encolados y publicaciones
 3. `mosquitto_sub -t "estacion/telemetria" -v`: los JSON con `ts_epoch`

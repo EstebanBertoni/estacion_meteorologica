@@ -51,6 +51,7 @@ def init_db():
             punto_rocio REAL,
             sensacion_termica REAL,
             rssi INTEGER,
+            lux REAL,
             viento_velocidad REAL,
             viento_rafaga REAL,
             viento_direccion TEXT,
@@ -65,6 +66,7 @@ def init_db():
     # Migración automática para bases preexistentes sin estas columnas
     columnas_nuevas = [
         ("ts_adquisicion", "TEXT"),
+        ("lux", "REAL"),
         ("viento_velocidad", "REAL"),
         ("viento_rafaga", "REAL"),
         ("viento_direccion", "TEXT"),
@@ -153,14 +155,15 @@ def init_db():
     conn.close()
 
 
-def insertar_medicion(data: dict):
+def insertar_medicion(data: dict, fecha_hora: str | None = None):
     """
-    Inserta una medición recibida por MQTT.
+    Inserta una medición en `mediciones`.
 
     Distingue dos timestamps (requisito del diseño):
-    - ts_adquisicion: hora de la medición según el ESP32 (ISO 8601 UTC).
-      Puede ser None si el ESP32 no tenía hora confiable.
-    - fecha_hora: momento de recepción en el servidor (ISO 8601 UTC).
+    - ts_adquisicion: hora de medición/adquisición (ISO 8601 UTC).
+      En filas promediadas es el inicio del minuto de la ventana.
+    - fecha_hora: momento de recepción, o inicio del minuto cerrado
+      cuando se pasa `fecha_hora` explícitamente.
 
     Los valores ausentes (sensor fallido) se guardan como NULL,
     nunca como 0.
@@ -171,16 +174,18 @@ def insertar_medicion(data: dict):
     conn = sqlite3.connect(DB_PATH)
     cursor = conn.cursor()
 
-    fecha_hora = datetime.now(timezone.utc).isoformat(timespec="seconds")
+    if fecha_hora is None:
+        fecha_hora = datetime.now(timezone.utc).isoformat(timespec="seconds")
 
     cursor.execute(
         """
         INSERT INTO mediciones (
             ts_adquisicion, fecha_hora, temp_dht, humedad,
             temp_bmp, presion, altitud, punto_rocio, sensacion_termica, rssi,
+            lux,
             viento_velocidad, viento_rafaga, viento_direccion, fuente_viento,
             lluvia_mm_h, fuente_lluvia, fuente_sensores
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         """,
         (
             data.get("ts_adquisicion"),
@@ -193,6 +198,7 @@ def insertar_medicion(data: dict):
             data.get("punto_rocio"),
             data.get("sensacion_termica"),
             data.get("rssi"),
+            data.get("lux"),
             data.get("viento_velocidad"),
             data.get("viento_rafaga"),
             data.get("viento_direccion"),

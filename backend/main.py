@@ -57,7 +57,12 @@ INTERVALO_REFERENCIA_S = 900
 
 # Frecuencia con la que se recalculan los agregados diarios y se
 # empujan al dashboard (mínimos, máximos, promedios y lluvia del modelo).
-INTERVALO_AGREGADOS_S = 60
+INTERVALO_AGREGADOS_S = 15
+
+# Cada ventana de 1 minuto se cierra y se escribe en SQLite con esta
+# cadencia de chequeo (el minuto natural se cierra solo, sin esperar
+# que llegue una medición nueva).
+INTERVALO_CIERRE_MINUTO_S = 2.0
 
 # Fallback de sensores: si no llega telemetría válida de la estación en
 # FALLBACK_SENSOR_S segundos, se usan valores de Open-Meteo marcados como
@@ -163,6 +168,11 @@ usando_fallback = False
 ultimo_fallback_ms = None
 
 mqtt_queue = asyncio.Queue()
+
+# Muestras crudas agrupadas por (minuto natural UTC, fuente_sensores).
+# Solo se escriben en SQLite al cerrar el minuto: una fila promediada
+# por minuto y por fuente. El estado WebSocket sigue siendo instantáneo.
+acumuladores_minuto = {}
 
 
 # ============================================================
@@ -422,6 +432,7 @@ def construir_datos(
     presion,
     rssi,
     ts_adquisicion=None,
+    lux=None,
 ):
     """
     Construye el objeto final que utilizará
@@ -437,6 +448,9 @@ def construir_datos(
         "t_bmp": t_bmp,
         "presion": presion,
         "rssi": rssi,
+        # Iluminancia del BH1750 (Nano → ESP32 → MQTT). None si el sensor
+        # falló o si el dato viene del fallback (Open-Meteo no da lux).
+        "lux": lux,
 
         # La altitud de la estación es una constante geográfica, no una
         # medición: la altitud derivada de la presión solo refleja el
@@ -746,6 +760,9 @@ def on_message(client, userdata, msg):
         rssi_bruto = data.get("rssi")
         rssi = int(rssi_bruto) if rssi_bruto is not None else None
 
+        # BH1750: rango físico del sensor en modo alta resolución.
+        lux = a_float_validado(data.get("lux"), 0.0, 65535.0)
+
         # ----------------------------------------------------
         # Timestamp de adquisición (epoch UTC desde el ESP32).
         # Se acepta solo si es razonablemente reciente
@@ -770,6 +787,7 @@ def on_message(client, userdata, msg):
             presion=presion,
             rssi=rssi,
             ts_adquisicion=ts_adquisicion,
+            lux=lux,
         )
 
         # ----------------------------------------------------
@@ -792,7 +810,7 @@ def on_message(client, userdata, msg):
         # Solo cuenta como respuesta de la estación si al menos un
         # sensor entregó un valor. Un payload con todo null no reinicia
         # el temporizador del fallback.
-        if any(v is not None for v in (t_dht, humedad, t_bmp, presion)):
+        if any(v is not None for v in (t_dht, humedad, t_bmp, presion, lux)):
             ultimo_mqtt_ms = time.monotonic()
 
         # ----------------------------------------------------
@@ -833,6 +851,7 @@ def on_message(client, userdata, msg):
             f" Temp={t_dht} °C"
             f" Hum={humedad} %"
             f" Presión={presion} hPa"
+            f" Lux={lux}"
         )
 
         # ----------------------------------------------------
@@ -942,46 +961,148 @@ def start_mqtt_loop():
 # PROCESAMIENTO DE LA COLA MQTT
 # ============================================================
 
+def _minuto_utc(ahora=None):
+    """Inicio del minuto natural UTC, con el formato de `fecha_hora`."""
+    referencia = ahora or datetime.now(timezone.utc)
+    return referencia.replace(second=0, microsecond=0).isoformat(timespec="seconds")
+
+
+def _promedio(valores):
+    """Media de los valores numéricos recibidos; None si no hay ninguno."""
+    numeros = [
+        float(v) for v in valores
+        if isinstance(v, (int, float))
+        and not isinstance(v, bool)
+        and math.isfinite(float(v))
+    ]
+    return round(sum(numeros) / len(numeros), 2) if numeros else None
+
+
+def acumular_medicion(data):
+    """Guarda la lectura cruda en la ventana de su minuto y su fuente."""
+    if not data:
+        return
+    fuente = data.get("fuente_sensores") or "estacion"
+    clave = (_minuto_utc(), fuente)
+    acumuladores_minuto.setdefault(clave, []).append(data)
+
+
+def cerrar_minutos(ahora=None):
+    """Devuelve (y quita) las ventanas cuyo minuto ya terminó."""
+    minuto_actual = _minuto_utc(ahora)
+    cerrados = []
+    for clave in list(acumuladores_minuto):
+        if clave[0] < minuto_actual:
+            muestras = acumuladores_minuto.pop(clave)
+            cerrados.append((clave[0], clave[1], muestras))
+    return cerrados
+
+
+def construir_fila_promediada(minuto, fuente, muestras):
+    """Convierte N lecturas crudas en UNA fila promediada del minuto."""
+    ultima = muestras[-1]
+    rssi = _promedio([m.get("rssi") for m in muestras])
+
+    # Las derivadas se recalculan desde los promedios, no se promedian:
+    # así punto de rocío, sensación térmica, etc. siguen siendo
+    # consistentes con la fila guardada.
+    datos = construir_datos(
+        t_dht=_promedio([m.get("t_dht") for m in muestras]),
+        humedad=_promedio([m.get("humedad") for m in muestras]),
+        t_bmp=_promedio([m.get("t_bmp") for m in muestras]),
+        presion=_promedio([m.get("presion") for m in muestras]),
+        rssi=int(round(rssi)) if rssi is not None else None,
+        ts_adquisicion=minuto,
+        lux=_promedio([m.get("lux") for m in muestras]),
+    )
+
+    # Viento y lluvia son salida del MODELO: se toma el último estado
+    # del minuto, nunca un promedio que sugiera una medición local.
+    datos.update({
+        "viento_velocidad": ultima.get("viento_velocidad", ultima.get("vel_viento")),
+        "viento_rafaga": ultima.get("viento_rafaga", ultima.get("raf_viento")),
+        "viento_direccion": ultima.get("viento_direccion"),
+        "fuente_viento": ultima.get("fuente_viento"),
+        "lluvia_mm_h": ultima.get("lluvia_mm_h"),
+        "fuente_lluvia": ultima.get("fuente_lluvia"),
+        "fuente_sensores": fuente,
+    })
+    return datos
+
+
 async def process_mqtt_queue():
 
     while True:
 
         data = await mqtt_queue.get()
 
-        # ----------------------------------------------------
-        # Almacenamiento: cada medición recibida por MQTT
-        # se guarda en la base de datos.
-        # ----------------------------------------------------
         try:
-            insertar_medicion(data)
-        except Exception as error:
-            print("[DATABASE ERROR]", error)
+            # ------------------------------------------------
+            # Difusión en tiempo real vía WebSocket
+            # ------------------------------------------------
+            # Cada lectura se publica; se envía una COPIA de
+            # latest_data para no mutar el dict mientras se
+            # serializa y para conservar los agregados de la DB.
+            try:
+                await manager.broadcast(dict(latest_data))
+            except Exception as error:
+                print("[WEBSOCKET ERROR]", error)
 
-        # ----------------------------------------------------
-        # Difusión en tiempo real vía WebSocket
-        # ----------------------------------------------------
-        # Se envía una COPIA de latest_data, no el payload MQTT:
-        # el payload no incluye los agregados diarios y hacerlo
-        # llegar al dashboard los borraba (tarjetas en "--") al
-        # siguiente mensaje. La copia evita además mutar el dict
-        # mientras `send_json` lo serializa.
-        try:
-            await manager.broadcast(dict(latest_data))
-        except Exception as error:
-            print("[WEBSOCKET ERROR]", error)
+            # ------------------------------------------------
+            # Acumulación para SQLite (no inserción inmediata)
+            # ------------------------------------------------
+            await asyncio.to_thread(acumular_medicion, data)
 
         finally:
             mqtt_queue.task_done()
+
+
+async def tarea_cierre_minutos():
+    """Cierra cada minuto natural y persiste su fila promediada."""
+    await asyncio.sleep(2)
+
+    while True:
+        try:
+            cerrados = await asyncio.to_thread(cerrar_minutos)
+            for minuto, fuente, muestras in cerrados:
+                try:
+                    fila = await asyncio.to_thread(
+                        construir_fila_promediada, minuto, fuente, muestras
+                    )
+                    await asyncio.to_thread(insertar_medicion, fila, minuto)
+                    print(
+                        f"[DB] Minuto {minuto} ({fuente}): "
+                        f"{len(muestras)} muestras -> 1 fila promediada"
+                    )
+                except Exception as error:
+                    # No perder la ventana si SQLite falla: se reencola y se
+                    # reintenta en el próximo ciclo de cierre.
+                    await asyncio.to_thread(
+                        lambda: acumuladores_minuto.setdefault(
+                            (minuto, fuente), []
+                        ).extend(muestras)
+                    )
+                    print(
+                        f"[DATABASE ERROR CIERRE MINUTO {minuto}] {error}; "
+                        "se reintentará"
+                    )
+        except Exception as error:
+            print("[DATABASE ERROR CIERRE MINUTO]", error)
+
+        await asyncio.sleep(INTERVALO_CIERRE_MINUTO_S)
 
 
 # ============================================================
 # NOTA SOBRE EL ALMACENAMIENTO
 # ============================================================
 # Antes existía una tarea que guardaba latest_data cada 5 minutos,
-# lo que descartaba casi todas las mediciones recibidas. Ahora la
-# inserción en la base de datos ocurre en process_mqtt_queue, una
-# vez por mensaje recibido (~1 medición cada 3 s ≈ 28.800 filas/día;
-# SQLite lo maneja sin problema).
+# lo que descartaba casi todas las mediciones recibidas. Después se
+# guardó cada lectura cruda (~3 s ≈ 28.800 filas/día). Ahora las
+# lecturas se acumulan en memoria y, al cerrar el minuto natural,
+# se escribe UNA fila promediada por minuto y por fuente (~1.440
+# filas/día). Las alertas y el WebSocket siguen usando la lectura
+# instantánea: el promedio solo gobierna lo que se guarda y lo que
+# muestran las tarjetas prom_temp / prom_hum.
 
 
 # ============================================================
@@ -1209,6 +1330,10 @@ async def lifespan(app: FastAPI):
 
     asyncio.create_task(
         process_mqtt_queue()
+    )
+
+    asyncio.create_task(
+        tarea_cierre_minutos()
     )
 
     asyncio.create_task(

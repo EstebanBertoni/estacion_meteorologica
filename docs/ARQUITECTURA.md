@@ -49,7 +49,7 @@ flowchart TB
 | `backend/main.py` | Configuración, callbacks MQTT, cola asyncio, endpoints, tareas periódicas, derivadas y estado global. | Loop principal de asyncio + un hilo daemon para paho-mqtt. |
 | `backend/funciones/database.py` | DDL de `mediciones` y `referencia_openmeteo`, migraciones, inserción y consultas. | Llamado desde el loop y desde `asyncio.to_thread`. |
 | `backend/funciones/openmeteo.py` | Cliente del modelo; normaliza estado actual y calcula `prob_lluvia` del día. | Tarea `tarea_referencia()`. |
-| `backend/funciones/consultar_datos.py` | Agregados diarios y de última hora. | Tarea `tarea_agregados()`, vía `asyncio.to_thread`. |
+| `backend/funciones/consultar_datos.py` | Agregados diarios y del último minuto guardado. | Tarea `tarea_agregados()`, vía `asyncio.to_thread`. |
 | `backend/funciones/alerta.py` | Umbrales, evaluación pura y sonido con cooldown. | Hilo MQTT y hilo de sonido. |
 | `frontend/app.js` | Conexión WebSocket, reconexión, render de tarjetas y estado de alertas. | Navegador. |
 | `firmware/*.ino` | Adquisición (Nano) y pasarela MQTT con buffer (ESP32). | Dispositivos. |
@@ -73,9 +73,9 @@ sequenceDiagram
     Paho->>Paho: latest_data.clear()/update() + agregados
     Paho->>Queue: call_soon_threadsafe(put_nowait)
     Queue->>App: await mqtt_queue.get()
-    App->>DB: insertar_medicion(data) (una fila por mensaje)
     App->>Web: manager.broadcast(dict(latest_data))
-    Note over App: el payload MQTT crudo NO se difunde,<br/>para no perder los agregados
+    App->>App: acumular_medicion (minuto natural UTC)
+    Note over App,DB: al cerrar el minuto: 1 fila promediada<br/>por minuto y fuente
     Web-->>App: cierre de conexión
     App->>App: ConnectionManager.disconnect()
 ```
@@ -84,9 +84,10 @@ Puntos clave:
 
 1. El callback de paho corre en un hilo distinto al loop de asyncio; por eso
    usa `call_soon_threadsafe` para publicar en la cola.
-2. La persistencia ocurre **una vez por mensaje**, no de forma periódica. En
-   `on_message` se construye el estado completo y se conservan los agregados
-   calculados por `tarea_agregados()`.
+2. La lectura se difunde en tiempo real, pero la persistencia ocurre **al
+   cerrar el minuto natural**: se promedian las muestras recibidas y se
+   escribe una sola fila por minuto y fuente. En `on_message` se construye el
+   estado completo y se conservan los agregados de `tarea_agregados()`.
 3. `manager.broadcast()` recibe una **copia** de `latest_data`. Si se enviara
    el payload MQTT crudo, las tarjetas de los agregados volverían a `--` con
    cada mensaje (≈3 s).
@@ -110,15 +111,17 @@ Puntos clave:
 | `t_bmp` | `temp_bmp` | −50 … 60 | °C |
 | `presion` | `press` | 300 … 1100 | hPa |
 | `rssi` | — | entero | dBm |
+| `lux` | — | 0 … 65535 | lx (BH1750) |
 | `ts_epoch` | — | ≥ 1.700.000.000 | s UTC |
 
 `a_float_validado()` descarta valores fuera de rango devolviendo `None`; un
 `None` nunca se interpreta como `0`. `ts_epoch` se convierte a
 `ts_adquisicion` (ISO UTC) solo si es confiable.
 
-El firmware publica además `ip_esp32`, `red_ssid`, `bmp_ok` y `dht_ok`.
-Esos metadatos se ignoran en la base; `bmp_ok` / `dht_ok` tampoco alteran el
-cálculo de la procedencia.
+El firmware publica además `ip_esp32`, `red_ssid`, `bmp_ok`, `dht_ok` y
+`lux_ok`. Esos metadatos se ignoran en la base; los tres indicadores de salud
+tampoco alteran el cálculo de la procedencia. `lux` sí se persiste y alimenta
+la tarjeta **Luz** del dashboard.
 
 ## 4. Procedencia, modelo y fallback
 
@@ -154,7 +157,7 @@ perfectamente distinguidas.
 
 ## 5. Agregados diarios
 
-`tarea_agregados()` corre cada 60 s (con 5 s de espera inicial) y calcula
+`tarea_agregados()` corre cada 15 s (con 5 s de espera inicial) y calcula
 sobre el día local de la estación (UTC-3):
 
 | Campo | Cálculo | Tabla |
@@ -162,9 +165,21 @@ sobre el día local de la estación (UTC-3):
 | `temp_min`, `temp_max` | `MIN/MAX(temp_dht)` del día | `mediciones` |
 | `hum_min`, `hum_max` | `MIN/MAX(humedad)` del día | `mediciones` |
 | `Max_viento` | `MAX(viento_velocidad)` del día | `mediciones` |
-| `prom_temp`, `prom_hum` | `AVG` de la última hora rodante | `mediciones` |
+| `prom_temp`, `prom_hum` | Última fila local de `mediciones` (ya es el promedio del último minuto natural) | `mediciones` |
 | `acum_lluvia` (`acum_viento`) | `SUM(lluvia_mm_h)` del día | `referencia_openmeteo` |
 | `prob_lluvia` | `MAX(prob_lluvia)` del día | `referencia_openmeteo` |
+
+Cada lectura cruda (~3 s) se acumula en memoria en una ventana de **minuto
+natural UTC** (00–59 s). Al cerrar el minuto, `tarea_cierre_minutos()` escribe
+**una sola fila promediada por minuto y fuente** en `mediciones`
+(`~1.440 filas/día` en vez de `~28.800`). `prom_temp` / `prom_hum` leen esa
+fila; no se calculan en Python ni sobre una hora rodante.
+
+Las filas con `fuente_sensores = "open-meteo (fallback)"` se persisten con su
+procedencia, pero `consultar_datos()` las excluye (`fuente_sensores = 'estacion'
+OR IS NULL`) de mínimos, máximos y promedios: el modelo no se disfraza de
+medición local. Las alertas, en cambio, se evalúan sobre la lectura
+instantánea, no sobre el promedio del minuto.
 
 Los agregados se guardan en `agregados_actuales` y se reinyectan en
 `latest_data` cuando llega MQTT, una referencia o un fallback. Eso evita que
@@ -212,6 +227,7 @@ erDiagram
         REAL punto_rocio "derivada"
         REAL sensacion_termica "derivada"
         INTEGER rssi "Wi-Fi"
+        REAL lux "BH1750, iluminancia en lux"
         REAL viento_velocidad "modelo"
         REAL viento_rafaga "modelo"
         TEXT viento_direccion "modelo"
@@ -241,8 +257,9 @@ erDiagram
 
 - `init_db()` usa `CREATE TABLE IF NOT EXISTS` y migraciones `ALTER TABLE`
   automáticas para columnas nuevas.
-- `insertar_medicion()` no descarta el estado inicial porque ahora arranca en
-  `None`; guarda una fila por mensaje válido, con `NULL` para sensores sin dato.
+- `insertar_medicion()` acepta un `fecha_hora` explícito (el inicio del minuto
+  cerrado) y guarda `NULL` para sensores sin dato, nunca `0`. Ya no escribe una
+  fila por mensaje: escribe la fila promediada que entrega el cierre de minuto.
 - `insertar_referencia()` usa `INSERT OR IGNORE` con índice único por
   `fecha_observacion`: reconsultar el mismo estado del modelo no duplica filas.
 - Hay índice explícito por `mediciones.fecha_hora` y único por
@@ -256,14 +273,15 @@ erDiagram
 |---|---|---|---|
 | `start_mqtt_loop()` | Hilo daemon | `connect` + `subscribe` + `loop_forever()` | Reintenta cada 5 s; suscripción en `on_connect`. |
 | `on_message()` | Hilo paho | Por mensaje | Valida, deriva, actualiza `latest_data` y encola. |
-| `process_mqtt_queue()` | asyncio task | `await queue.get()` | Inserta en SQLite y hace broadcast de `dict(latest_data)`. |
+| `process_mqtt_queue()` | asyncio task | `await queue.get()` | Hace broadcast de `dict(latest_data)` y acumula la lectura en su minuto. |
+| `tarea_cierre_minutos()` | asyncio task | 2 s iniciales, luego 2 s | Cierra minutos naturales y escribe 1 fila promediada por minuto y fuente. |
 | `tarea_referencia()` | asyncio task | 5 s iniciales, luego 900 s | Consulta Open-Meteo, inserta referencia, actualiza viento/lluvia y alertas. |
-| `tarea_agregados()` | asyncio task | 5 s iniciales, luego 60 s | Recalcula agregados con `asyncio.to_thread` y hace broadcast. |
+| `tarea_agregados()` | asyncio task | 5 s iniciales, luego 15 s | Recalcula agregados con `asyncio.to_thread` y hace broadcast. |
 | `tarea_fallback_sensores()` | asyncio task | Chequeo cada 10 s, publicación cada 60 s | Publica datos del modelo si no hay MQTT válido. |
 | WebSocket del navegador | JS en el cliente | Reconexión con `setTimeout` de 3 s | Indicador "Desconectado / Conectando / En vivo / Reconectando". |
 
-Las consultas a SQLite se hacen con `asyncio.to_thread` en las tareas
-periódicas; la inserción de cada mensaje sigue siendo síncrona pero muy breve.
+Las consultas a SQLite y el cierre de minutos se hacen con `asyncio.to_thread`
+en las tareas periódicas, así no se bloquea el event loop ni el broadcast.
 
 ## 10. Datos históricos vs. telemetría actual
 
@@ -272,7 +290,7 @@ periódicas; la inserción de cada mensaje sigue siendo síncrona pero muy breve
 | Origen | Buffer local del ESP32 (firmware anterior). | Mensajes MQTT + reloj del servidor. |
 | Frecuencia | ~1 Hz, 4643 filas, ~88 min. | ~1 cada 3 s. |
 | Timestamp | Contador sin sincronizar (epoch inválido de ~1996). | `ts_adquisicion` del ESP32 + `fecha_hora` UTC del servidor. |
-| Columnas | `timestamp, t_bmp, presion_hpa, altitud, t_dht, humedad`. | 17 columnas en `mediciones` + referencia separada. |
+| Columnas | `timestamp, t_bmp, presion_hpa, altitud, t_dht, humedad`. | 18 columnas en `mediciones` (incluye `lux`) + referencia separada. |
 | Uso | Desarrollo y pruebas de calidad de datos. | Histórico operativo del dashboard. |
 
 No se mezclan en consultas: cada fuente tiene su propio esquema y repositorio.
@@ -285,11 +303,11 @@ Ver la [guía de validación](https://github.com/EstebanBertoni/estacion_meteoro
 | Rutas relativas | `DB_PATH` es absoluto; los estáticos siguen dependiendo de ejecutar desde `backend/`. | Parcialmente resuelto. |
 | Estado inicial | `None`, no ceros: el dashboard muestra `--`. | Resuelto. |
 | Suscripción MQTT | Se (re)suscribe en `on_connect`. | Resuelto. |
-| Persistencia | Se guarda cada mensaje con `ts_adquisicion`. | Resuelto. |
+| Persistencia | Se guarda 1 fila promediada por minuto natural y fuente, con `ts_adquisicion` = inicio del minuto. | Resuelto. |
 | Doble backend | Dos instancias escribiendo generan filas duplicadas (887 grupos / 2716 filas el 28/11). | Resuelto: una sola instancia en 8000; 502 duplicados exactos eliminados y 2214 lecturas válidas restauradas desde backup. |
 | Agregados que desaparecen | El WebSocket difundía el payload MQTT crudo. | Resuelto: se difunde `dict(latest_data)`. |
 | Sin telemetría | Fallback de Open-Meteo marcado como tal. | Probado con la placa apagada (28/11/2026): entrada y retorno automáticos. |
-| SQLite en asyncio | Llamadas síncronas en la inserción; tareas usan `to_thread`. | Aceptable para el volumen actual. |
+| SQLite en asyncio | Consultas, cierre de minutos e inserción usan `to_thread`. | Aceptable para el volumen actual. |
 | Seguridad | MQTT autenticado; CORS `*` y HTTP/WS sin autenticación. | Apto solo para red local. |
 
 **Lección sobre la limpieza de duplicados:** `fecha_hora` tiene resolución de

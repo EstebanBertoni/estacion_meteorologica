@@ -75,7 +75,7 @@ const TARJETAS = [
     { clave: "raf_viento",         titulo: "Rafagas de viento",          unidad: "Km/h", decimales: 2, color:"var(--brand-3)", grupo: "Viento",   ayuda:"Ráfagas del modelo Open-Meteo en Km/h"},
     { clave: "Max_viento",         titulo: "Velocidad Maxima de viento", unidad: "Km/h", decimales: 2, color:"var(--brand-3)", grupo: "Viento",   ayuda:"Máximo diario del modelo Open-Meteo"},
 
-    { clave: "lux",                titulo: "Luz", unidad: "lx", decimales: 2, color:"var(--brand-4)", grupo: "Luz", ayuda: "Cantidad de Luz"},
+    { clave: "lux",                titulo: "Luz", unidad: " lx", decimales: 2, color:"var(--brand-4)", grupo: "Luz", ayuda: "Iluminancia medida por el BH1750 (sensor local)"},
 
     { clave: "dia",                titulo: "Salida del sol",        unidad: "",  decimales: 0, color:"var(--brand-4)",         grupo: "Dia",     ayuda: "Horario de la salida del sol"},
     { clave: "noche",              titulo: "Puesta del sol",        unidad: "",  decimales: 0, color:"var(--brand-4)",         grupo: "Dia",     ayuda: "Horario de la puesta del sol"},
@@ -83,8 +83,8 @@ const TARJETAS = [
     { clave: "h_solar",            titulo: "Hora solar",            unidad: "",  decimales: 0, color:"var(--brand-4)",         grupo: "Dia",     ayuda: "Hora solar actual"},
     { clave: "med-solar",          titulo: "Mediodia solar",        unidad: "",  decimales: 0, color:"var(--brand-4)",         grupo: "Dia",     ayuda: "Hora del mediodia solar"},
 
-    { clave: "prom_temp",          titulo: "Promedio ultima hora temperatura",        unidad: "°C",  decimales: 2, color:"var(--brand-7)", grupo: "Temperatura",     ayuda: "Media móvil de la última hora"},
-    { clave: "prom_hum",           titulo: "Promedio de ultima hora humedad",         unidad: "%",   decimales: 2,  color:"var(--down)",   grupo: "Humedad",         ayuda: "Media móvil de la última hora"},
+    { clave: "prom_temp",          titulo: "Promedio ultimo minuto temperatura",      unidad: "°C",  decimales: 2, color:"var(--brand-7)", grupo: "Temperatura",     ayuda: "Promedio del último minuto (desde la base de datos)"},
+    { clave: "prom_hum",           titulo: "Promedio ultimo minuto humedad",           unidad: "%",   decimales: 2,  color:"var(--down)",   grupo: "Humedad",         ayuda: "Promedio del último minuto (desde la base de datos)"},
 
     { clave: "rssi",               titulo: "RSSI Wi-Fi",            unidad: " dBm",  decimales: 0, color: "var(--brand-1)",    grupo: "Conexión", ayuda: "Intensidad de señal (más cerca de 0 = mejor)" },
     { clave: "servidor",           titulo: "Tiempo",                unidad: "min",   decimales: 0, color: "var(--brand-1)",    grupo: "Conexión", ayuda: "Tiempo de conexion al servidor"},
