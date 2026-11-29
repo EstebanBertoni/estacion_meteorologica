@@ -725,6 +725,15 @@ def on_message(client, userdata, msg):
 
     try:
 
+        # Un mensaje retenido es un estado VIEJO que el broker entrega al
+        # suscribirse. Tomarlo como telemetría nueva reactivaba la estación
+        # en falso y mostraba datos de horas antes como si fueran en vivo.
+        if msg.retain:
+            print(
+                "[MQTT] Mensaje retenido ignorado (no es medición en vivo)"
+            )
+            return
+
         raw_payload = msg.payload.decode("utf-8")
 
         print(

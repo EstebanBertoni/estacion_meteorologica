@@ -101,7 +101,9 @@ Puntos clave:
 
 - Broker: `127.0.0.1:1883`, con `allow_anonymous false`. El backend lee
   `MQTT_USER` / `MQTT_PASS` desde `backend/credentials.py` (gitignoreado).
-- Tópico: `estacion/telemetria`, QoS 0, sin retención.
+- Tópico: `estacion/telemetria`, QoS 0, sin retención. Si por una prueba
+  quedara un mensaje retenido, `on_message` lo descarta: solo cuenta la
+  telemetría recién publicada.
 - Formato: un objeto JSON por mensaje.
 
 | Campo esperado | Alias aceptado | Rango válido | Unidad |
