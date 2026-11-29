@@ -119,9 +119,9 @@ const CLAVES_MODELO = new Set([
 // TEMA CLARO / OSCURO
 // ------------------------------------------------------------
 
-const cambiarTemaBtn = document.getElementById("cambiarTema");
-const iconoTema = document.getElementById("iconoTema");
-const textoTema = document.getElementById("textoTema");
+const selectorTema = document.getElementById("selectorTema");
+const botonesTema = selectorTema ? selectorTema.querySelectorAll(".opcion-tema") : [];
+const metaTema = document.querySelector('meta[name="theme-color"]');
 const sistemaOscuro = window.matchMedia("(prefers-color-scheme: dark)");
 
 function leerTemaGuardado() {
@@ -140,38 +140,47 @@ function guardarTema(tema) {
     }
 }
 
-function temaActual() {
+function temaFijado() {
     const fijado = document.documentElement.dataset.theme;
-    if (fijado === "dark" || fijado === "light") return fijado;
-    return sistemaOscuro.matches ? "dark" : "light";
+    return fijado === "dark" || fijado === "light" ? fijado : null;
 }
 
-function actualizarBotonTema() {
-    const oscuro = temaActual() === "dark";
-    iconoTema.textContent = oscuro ? "☀️" : "🌙";
-    textoTema.textContent = oscuro ? "Claro" : "Oscuro";
-    cambiarTemaBtn.setAttribute(
-        "aria-label",
-        oscuro ? "Activar modo claro" : "Activar modo oscuro"
-    );
-    cambiarTemaBtn.title = oscuro ? "Activar modo claro" : "Activar modo oscuro";
+function temaActual() {
+    return temaFijado() || (sistemaOscuro.matches ? "dark" : "light");
+}
+
+// Pinta el selector sin fijar preferencia (cuando manda el sistema).
+function pintarSelector(tema) {
+    if (!selectorTema) return;
+    selectorTema.dataset.tema = tema;
+    botonesTema.forEach(boton => {
+        boton.setAttribute("aria-pressed", String(boton.dataset.tema === tema));
+    });
+    if (metaTema) {
+        metaTema.setAttribute("content", tema === "dark" ? "#25314a" : "#1d4ed8");
+    }
+}
+
+// Fija y persiste la elección del usuario, en cualquiera de los dos modos.
+function fijarTema(tema) {
+    if (tema !== "dark" && tema !== "light") return;
+    document.documentElement.dataset.theme = tema;
+    guardarTema(tema);
+    pintarSelector(tema);
 }
 
 const temaGuardado = leerTemaGuardado();
 if (temaGuardado === "dark" || temaGuardado === "light") {
     document.documentElement.dataset.theme = temaGuardado;
 }
-actualizarBotonTema();
+pintarSelector(temaActual());
 
-cambiarTemaBtn.addEventListener("click", () => {
-    const nuevo = temaActual() === "dark" ? "light" : "dark";
-    document.documentElement.dataset.theme = nuevo;
-    guardarTema(nuevo);
-    actualizarBotonTema();
+botonesTema.forEach(boton => {
+    boton.addEventListener("click", () => fijarTema(boton.dataset.tema));
 });
 
 sistemaOscuro.addEventListener("change", () => {
-    if (!document.documentElement.dataset.theme) actualizarBotonTema();
+    if (!temaFijado()) pintarSelector(sistemaOscuro.matches ? "dark" : "light");
 });
 
 // ------------------------------------------------------------

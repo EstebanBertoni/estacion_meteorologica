@@ -10,10 +10,17 @@
   <link rel="icon" type="image/svg+xml" href="/frontend/assets/cloud-sun.svg">
 </head>
 <body>
-  <button type="button" class="btn-tema" id="cambiarTema" aria-label="Cambiar tema de color" title="Cambiar tema">
-    <span id="iconoTema" aria-hidden="true">🌙</span>
-    <span id="textoTema">Oscuro</span>
-  </button>
+  <div class="selector-tema" id="selectorTema" role="group" aria-label="Tema de color">
+    <button type="button" class="opcion-tema" id="temaClaro" data-tema="light" aria-pressed="false">
+      <span class="icono-tema" aria-hidden="true">☀️</span>
+      <span class="etiqueta-tema">Claro</span>
+    </button>
+    <button type="button" class="opcion-tema" id="temaOscuro" data-tema="dark" aria-pressed="false">
+      <span class="icono-tema" aria-hidden="true">🌙</span>
+      <span class="etiqueta-tema">Oscuro</span>
+    </button>
+    <span class="deslizador-tema" aria-hidden="true"></span>
+  </div>
 
   <header>
     <div class="header-inner">
