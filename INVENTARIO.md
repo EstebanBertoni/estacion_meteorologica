@@ -16,6 +16,7 @@ estacion_meteo/
 │  ├─ credentials.py                       [local / ignorado — secreto]
 │  ├─ estacion_meteo.db                    [local / ignorado — base de datos]
 │  ├─ main.py                              [git]
+│  ├─ credentials.py.example               [git]
 │  ├─ main.spec                            [git]
 │  ├─ requirements.txt                     [git]
 │  ├─ test_ingesta.py                      [git]
@@ -45,7 +46,8 @@ estacion_meteo/
 │  └─ ARQUITECTURA.md                      [git]
 ├─ firmware/
 │  ├─ README.md                            [git]
-│  ├─ credentials.h.example                [git]
+│  ├─ credentials.h.example                [git]  # legacy
+│  ├─ ca_cert.h.example                    [git]
 │  ├─ Test_MQTT_buffer.ino                 [git]
 │  └─ Test_Nano_sensores.ino               [git]
 └─ frontend/
@@ -93,7 +95,7 @@ Test_MQTT/
 
 | Ubicación | Archivos | Estado Git |
 |---|---:|---|
-| `Desktop\estacion_meteo` (código) | 35 | 23 versionados + 12 ignorados/generados |
+| `Desktop\estacion_meteo` (código) | 37 | 25 versionados + 12 ignorados/generados |
 | `Desktop\meteo\estacion_meteorologica_datos` | 3 | 3 versionados |
 | `Desktop\meteo\Test_ArduinoNano_MQTT` | 1 | No es repo |
 | `Desktop\meteo\Test_MQTT` | 2 | No es repo |

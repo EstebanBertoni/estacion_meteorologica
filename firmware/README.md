@@ -14,27 +14,53 @@ DHT22 (GPIO 2) ┘
 
 - El **Nano** es el nodo de adquisición: mide y valida. No tiene red.
 - El **ESP32** es la pasarela: enriquece (RSSI, IP, `ts_epoch` por NTP),
-  bufferiza en flash interna y publica por MQTT.
+  bufferiza en flash interna y publica por MQTT a un **broker en la nube**.
+  La estación se puede mover entre redes sin reflashear.
 
 ## Sketches
 
 | Archivo | Placa | Función |
 |---|---|---|
 | `Test_Nano_sensores.ino` | Arduino Nano | Lectura BMP180 + DHT22 + BH1750, validación de rangos físicos, reporte de salud (`bmp_ok`, `dht_ok`, `lux_ok`). Envía `lux` en lux. Cadencia: 3 s (mínimo del DHT22: 2 s) |
-| `Test_MQTT_buffer.ino` | ESP32 | Pasarela serial→MQTT con **buffer local en LittleFS** (log + cursor), NTP, reconexiones no bloqueantes |
+| `Test_MQTT_buffer.ino` | ESP32 | Pasarela serial→MQTT con **buffer local en LittleFS** (log + cursor), portal cautivo, NTP, TLS opcional y reconexiones no bloqueantes |
 
-## Configuración previa al flasheo
+## Configuración (sin reflashear)
 
-1. Copiar `credentials.h.example` → `credentials.h` y completar credenciales
-   Wi-Fi. **`credentials.h` no se sube al repositorio** (está en `.gitignore`).
-2. `MQTT_SERVER` en el sketch del ESP32 debe apuntar a la IP del equipo
-   donde corre el broker (Mosquitto). Recomendado: **reserva DHCP** en el
-   router para que la IP del broker nunca cambie.
-3. En Arduino IDE, para el ESP32: Partition Scheme = **"Default 4MB with
-   spiffs"** (necesario: ahí vive el buffer LittleFS).
-4. Para el Nano: si el flasheo falla con error de sincronización, probar
-   la variante de placa **"Arduino Nano (Old Bootloader)"** (común en
-   clones).
+`Test_MQTT_buffer.ino` **no usa `credentials.h`**. Al arrancar:
+
+1. Intenta conectarse a la Wi-Fi guardada.
+2. Si no puede, levanta el AP **`EstacionMeteo-Config`** (portal cautivo).
+3. En el portal se cargan: SSID/contraseña Wi-Fi y los parámetros MQTT
+   (`host`, `puerto`, `usuario`, `password`, `TLS 1/0`).
+4. Al guardar, los parámetros MQTT se escriben en `Preferences` (NVS) y
+   sobreviven reinicios y flasheos. Las credenciales Wi-Fi las guarda
+   WiFiManager.
+
+Valores iniciales del portal: `broker.hivemq.com`, puerto `8883`, TLS `1`,
+usuario y password vacíos. Es un broker público: sirve para desarrollo,
+pero **cualquiera puede suscribirse**. Para un despliegue privado, cargar
+un broker propio con autenticación.
+
+Para volver a abrir el portal sin reiniciar, enviar `config` por el Monitor
+Serie del ESP32 (115200 baud). El portal se cierra solo a los 180 s.
+
+En Arduino IDE, para el ESP32: Partition Scheme = **"Default 4MB with
+spiffs"** (necesario: ahí vive el buffer LittleFS). Para el Nano: si el
+flasheo falla con error de sincronización, probar la variante de placa
+**"Arduino Nano (Old Bootloader)"** (común en clones).
+
+### TLS
+
+- Con puerto `8883` o `443`, el firmware usa `WiFiClientSecure`.
+- Si hay `firmware/ca_cert.h` (copiado de `ca_cert.h.example` con el PEM de
+  la CA), se usa `setCACert()`.
+- Si no hay CA, se usa `setInsecure()` con un aviso por serie: **cifra pero
+  no verifica identidad**. Apto solo para desarrollo.
+- El backend debe usar el **mismo** host/puerto/TLS en
+  `backend/credentials.py`.
+
+Los archivos `credentials.h`, `ca_cert.h` y `backend/credentials.py` están
+en `.gitignore`: **nunca subirlos al repositorio**.
 
 ## Cableado
 
@@ -76,6 +102,7 @@ medición → encolar en flash → publish() → si OK: avanzar cursor
 | Librería | Versión | Uso |
 |---|---|---|
 | ArduinoJson | 7.4.3 | Ambos sketches (API `JsonDocument`) |
+| WiFiManager (tzapu/tablatronix) | 2.x | ESP32 (portal cautivo y Wi-Fi) |
 | PubSubClient | 2.8 | ESP32 (MQTT) |
 | Adafruit BMP085 | 1.x | Nano (driver del BMP180) |
 | DHT sensor library | 1.4.x | Nano (DHT22) |
@@ -85,10 +112,14 @@ medición → encolar en flash → publish() → si OK: avanzar cursor
 
 1. Monitor serie del Nano (9600): un JSON por línea cada 3 s con
    `bmp_ok`/`dht_ok`/`lux_ok` y la clave `lux` (null si el sensor falló)
-2. Monitor serie del ESP32 (115200): `[FS] LittleFS OK`, `[MQTT] Conectado`,
-   encolados y publicaciones
-3. `mosquitto_sub -t "estacion/telemetria" -v`: los JSON con `ts_epoch`
-   razonable (~1.79e9)
-4. Prueba de resiliencia: detener Mosquitto (`net stop mosquitto`),
-   verificar acumulación en el buffer, reactivar y confirmar el reenvío
-   con `ts_adquisicion` original en la base de datos
+2. Monitor serie del ESP32 (115200): `[CFG] Wi-Fi ...`, `[MQTT] Broker: ...`,
+   `[MQTT] Conectado`, encolados y publicaciones
+3. Suscribirse al **mismo broker** configurado en el portal, p. ej.:
+   `mosquitto_sub -h broker.hivemq.com -p 8883 --capath /etc/ssl/certs -t "estacion/telemetria" -v`
+   (en Windows, con `-p 1883` contra un broker propio sin TLS). Verificar
+   JSON con `ts_epoch` razonable (~1.79e9).
+4. Confirmar en `http://127.0.0.1:8000/health` que `broker` coincide con el
+   del portal y `mqtt` dice `conectado`
+5. Prueba de resiliencia: desconectar el broker o la Wi-Fi, verificar
+   acumulación en el buffer, reactivar y confirmar el reenvío con
+   `ts_adquisicion` original en la base de datos

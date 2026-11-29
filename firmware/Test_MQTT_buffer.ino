@@ -1,12 +1,22 @@
 #include <WiFi.h>
+#include <WiFiManager.h>
 #include <PubSubClient.h>
+#include <WiFiClientSecure.h>
 #include <ArduinoJson.h>
 #include <LittleFS.h>
+#include <Preferences.h>
 #include <time.h>
-#include "credentials.h"
+#include <cstring>
+#include <cstdlib>
+
+// CA opcional para TLS con certificado propio. Si no existe el archivo
+// o no define MQTT_ROOT_CA, se usa setInsecure() (SOLO desarrollo).
+#if __has_include("ca_cert.h")
+#include "ca_cert.h"
+#endif
 
 // ============================================================
-// ESTACIÓN METEOROLÓGICA — ESP32 con BUFFER LOCAL
+// ESTACIÓN METEOROLÓGICA — ESP32 con BUFFER LOCAL + BROKER EN NUBE
 //
 // Principio de resiliencia:
 //   medición → ALMACENAR en flash → transmitir → confirmar
@@ -16,18 +26,60 @@
 // Si el broker o el Wi-Fi caen, las mediciones quedan en el
 // buffer y se reenvían (en orden, con su ts_epoch original)
 // cuando todo vuelve.
+//
+// Wi-Fi y MQTT se configuran desde un portal cautivo; no hace
+// falta reflashear al cambiar de red. La configuración MQTT se
+// guarda en Preferences (NVS) y sobrevive reinicios y flasheos.
 // ============================================================
 
-// Configuración de red y MQTT
-// La IP del broker es configuración de entorno: vive en credentials.h
-// (MQTT_SERVER_ADDR). Las migraciones de red no tocan el sketch.
-const char* MQTT_SERVER = MQTT_SERVER_ADDR;
-const int   MQTT_PORT   = 1883;
-const char* MQTT_TOPIC  = "estacion/telemetria";
+// Defaults de la primera ejecución. El portal permite cambiarlos.
+// broker.hivemq.com es un broker público: útil para desarrollo,
+// pero los datos son visibles para cualquiera. Para un despliegue
+// privado, cargar host/usuario/clave propios en el portal.
+#define MQTT_HOST_DEFAULT "broker.hivemq.com"
+#define MQTT_PORT_DEFAULT "8883"
+#define MQTT_USER_DEFAULT ""
+#define MQTT_PASS_DEFAULT ""
+#define MQTT_TLS_DEFAULT  "1"
+
+const char* MQTT_TOPIC = "estacion/telemetria";
+const char* AP_NAME    = "EstacionMeteo-Config";
 
 // NTP (epoch UTC: la hora local la calcula el backend)
 const char* NTP_SERVER_1 = "pool.ntp.org";
 const char* NTP_SERVER_2 = "time.nist.gov";
+
+// ------------------------------------------------------------
+// CONFIGURACIÓN PERSISTIDA (Preferences)
+// ------------------------------------------------------------
+
+char mqtt_host[128] = MQTT_HOST_DEFAULT;
+char mqtt_port[8]   = MQTT_PORT_DEFAULT;
+char mqtt_user[64]  = MQTT_USER_DEFAULT;
+char mqtt_pass[64]  = MQTT_PASS_DEFAULT;
+char mqtt_tls[4]    = MQTT_TLS_DEFAULT;
+
+WiFiManager wm;
+WiFiManagerParameter* paramHost = nullptr;
+WiFiManagerParameter* paramPort = nullptr;
+WiFiManagerParameter* paramUser = nullptr;
+WiFiManagerParameter* paramPass = nullptr;
+WiFiManagerParameter* paramTls  = nullptr;
+
+WiFiClient espClient;
+WiFiClientSecure espSecureClient;
+PubSubClient mqttPlain(espClient);
+PubSubClient mqttSecure(espSecureClient);
+PubSubClient* mqttClient = &mqttPlain;
+
+unsigned long ultimoIntentoWiFi  = 0;
+unsigned long ultimoIntentoMQTT  = 0;
+
+void cargarConfigMQTT();
+void aplicarConfigMQTT();
+void guardarParametrosCallback();
+void configurarPortal();
+uint32_t lecturaCursorPendiente();
 
 // ------------------------------------------------------------
 // BUFFER (LittleFS): log apend-only + cursor
@@ -49,12 +101,6 @@ const size_t COMPACTAR_UMBRAL      = 256 * 1024;
 // Máximo de publicaciones por vuelta de loop (evita monopolizarlo).
 const uint8_t MAX_POR_LOOP         = 5;
 
-WiFiClient espClient;
-PubSubClient mqttClient(espClient);
-
-unsigned long ultimoIntentoWiFi = 0;
-unsigned long ultimoIntentoMQTT = 0;
-
 // ------------------------------------------------------------
 // HORA (NTP)
 // ------------------------------------------------------------
@@ -69,6 +115,142 @@ bool horaValida() {
     struct tm info;
     gmtime_r(&ahora, &info);
     return (info.tm_year + 1900) >= 2024;
+}
+
+// ------------------------------------------------------------
+// CONFIGURACIÓN MQTT / PORTAL CAUTIVO
+// ------------------------------------------------------------
+
+bool usaTLS() {
+    int puerto = atoi(mqtt_port);
+    return (strcmp(mqtt_tls, "1") == 0) || puerto == 8883 || puerto == 443;
+}
+
+void cargarConfigMQTT() {
+    strlcpy(mqtt_host, MQTT_HOST_DEFAULT, sizeof(mqtt_host));
+    strlcpy(mqtt_port, MQTT_PORT_DEFAULT, sizeof(mqtt_port));
+    strlcpy(mqtt_user, MQTT_USER_DEFAULT, sizeof(mqtt_user));
+    strlcpy(mqtt_pass, MQTT_PASS_DEFAULT, sizeof(mqtt_pass));
+    strlcpy(mqtt_tls,  MQTT_TLS_DEFAULT,  sizeof(mqtt_tls));
+
+    Preferences prefs;
+    if (!prefs.begin("estacion", true)) return;
+
+    String valor;
+
+    valor = prefs.getString("mqtt_host", "");
+    if (valor.length()) strlcpy(mqtt_host, valor.c_str(), sizeof(mqtt_host));
+
+    valor = prefs.getString("mqtt_port", "");
+    if (valor.length()) strlcpy(mqtt_port, valor.c_str(), sizeof(mqtt_port));
+
+    valor = prefs.getString("mqtt_user", "");
+    if (valor.length()) strlcpy(mqtt_user, valor.c_str(), sizeof(mqtt_user));
+
+    valor = prefs.getString("mqtt_pass", "");
+    if (valor.length()) strlcpy(mqtt_pass, valor.c_str(), sizeof(mqtt_pass));
+
+    valor = prefs.getString("mqtt_tls", "");
+    if (valor.length()) strlcpy(mqtt_tls, valor.c_str(), sizeof(mqtt_tls));
+
+    prefs.end();
+
+    int puerto = atoi(mqtt_port);
+    if (puerto <= 0 || puerto > 65535) {
+        strlcpy(mqtt_port, MQTT_PORT_DEFAULT, sizeof(mqtt_port));
+    }
+    if (strcmp(mqtt_tls, "1") != 0) strlcpy(mqtt_tls, "0", sizeof(mqtt_tls));
+}
+
+void aplicarConfigMQTT() {
+    if (usaTLS()) {
+        #ifdef MQTT_ROOT_CA
+        espSecureClient.setCACert(MQTT_ROOT_CA);
+        #else
+        // Permite arrancar con brokers públicos sin tener el CA a mano.
+        // NO verifica identidad: reemplazar por ca_cert.h en producción.
+        espSecureClient.setInsecure();
+        Serial.println("[TLS] AVISO: CA no definida - setInsecure() (solo desarrollo)");
+        #endif
+        mqttClient = &mqttSecure;
+    } else {
+        mqttClient = &mqttPlain;
+    }
+
+    mqttClient->setServer(mqtt_host, (uint16_t)atoi(mqtt_port));
+    mqttClient->setBufferSize(512);
+
+    Serial.printf("[MQTT] Broker: %s:%s (TLS=%s)\n",
+                  mqtt_host, mqtt_port, usaTLS() ? "si" : "no");
+}
+
+void guardarParametrosCallback() {
+    if (paramHost) strlcpy(mqtt_host, paramHost->getValue(), sizeof(mqtt_host));
+    if (paramPort) strlcpy(mqtt_port, paramPort->getValue(), sizeof(mqtt_port));
+    if (paramUser) strlcpy(mqtt_user, paramUser->getValue(), sizeof(mqtt_user));
+    if (paramPass) strlcpy(mqtt_pass, paramPass->getValue(), sizeof(mqtt_pass));
+    if (paramTls)  strlcpy(mqtt_tls,  paramTls->getValue(),  sizeof(mqtt_tls));
+
+    int puerto = atoi(mqtt_port);
+    if (puerto <= 0 || puerto > 65535) {
+        strlcpy(mqtt_port, MQTT_PORT_DEFAULT, sizeof(mqtt_port));
+    }
+    if (strcmp(mqtt_tls, "1") != 0) strlcpy(mqtt_tls, "0", sizeof(mqtt_tls));
+
+    Preferences prefs;
+    if (prefs.begin("estacion", false)) {
+        prefs.putString("mqtt_host", mqtt_host);
+        prefs.putString("mqtt_port", mqtt_port);
+        prefs.putString("mqtt_user", mqtt_user);
+        prefs.putString("mqtt_pass", mqtt_pass);
+        prefs.putString("mqtt_tls",  mqtt_tls);
+        prefs.end();
+    }
+
+    Serial.println("[CFG] Parámetros MQTT guardados en Preferences");
+    aplicarConfigMQTT();
+}
+
+void configurarPortal() {
+    cargarConfigMQTT();
+
+    if (paramHost == nullptr) {
+        paramHost = new WiFiManagerParameter(
+            "mqtt_host", "MQTT host", mqtt_host, sizeof(mqtt_host));
+        paramPort = new WiFiManagerParameter(
+            "mqtt_port", "MQTT puerto", mqtt_port, sizeof(mqtt_port));
+        paramUser = new WiFiManagerParameter(
+            "mqtt_user", "MQTT usuario", mqtt_user, sizeof(mqtt_user));
+        // 'custom' inyecta el atributo type="password" en el input.
+        paramPass = new WiFiManagerParameter(
+            "mqtt_pass", "MQTT password", mqtt_pass, sizeof(mqtt_pass),
+            "type=\"password\"");
+        paramTls = new WiFiManagerParameter(
+            "mqtt_tls", "TLS (1=si, 0=no)", mqtt_tls, sizeof(mqtt_tls));
+
+        wm.addParameter(paramHost);
+        wm.addParameter(paramPort);
+        wm.addParameter(paramUser);
+        wm.addParameter(paramPass);
+        wm.addParameter(paramTls);
+
+        wm.setSaveParamsCallback(guardarParametrosCallback);
+        wm.setConnectTimeout(30);
+        wm.setConfigPortalTimeout(180);
+    }
+
+    Serial.printf("[CFG] Portal cautivo: '%s'\n", AP_NAME);
+    if (!wm.autoConnect(AP_NAME)) {
+        Serial.println("[CFG] Sin Wi-Fi: se reintentará en el loop");
+    } else {
+        Serial.printf("[CFG] Wi-Fi '%s' - IP %s\n",
+                      WiFi.SSID().c_str(), WiFi.localIP().toString().c_str());
+    }
+
+    // Si el usuario guardó en el portal, el callback ya escribió
+    // Preferences. Recargar cubre también el caso de arranque sin portal.
+    cargarConfigMQTT();
+    aplicarConfigMQTT();
 }
 
 // ------------------------------------------------------------
@@ -143,7 +325,7 @@ bool publicarSiguienteDelBuffer() {
     }
 
     // Longitud explícita: evita truncamientos por bytes nulos.
-    if (mqttClient.publish(MQTT_TOPIC, linea.c_str(), linea.length())) {
+    if (mqttClient->publish(MQTT_TOPIC, linea.c_str(), linea.length())) {
         guardarCursor(nuevoCursor);
         return true;
     }
@@ -192,37 +374,27 @@ void compactarBuffer() {
     Serial.println("[BUFFER] Compactado: tramo confirmado eliminado");
 }
 
-// ------------------------------------------------------------
-// WI-FI Y MQTT (reconexión NO bloqueante)
-// ------------------------------------------------------------
-
-void conectarWiFiInicial() {
-    delay(10);
-    Serial.println();
-    Serial.print("Conectando a Wi-Fi: ");
-    Serial.println(WIFI_SSID);
-
-    WiFi.mode(WIFI_STA);
-    WiFi.begin(WIFI_SSID, WIFI_PASSWORD);
-
-    while (WiFi.status() != WL_CONNECTED) {
-        delay(500);
-        Serial.print(".");
-    }
-
-    Serial.println("\n¡Wi-Fi Conectado!");
-    Serial.print("IP asignada al ESP32: ");
-    Serial.println(WiFi.localIP());
+// Cantidad de bytes pendientes de confirmación (para el log)
+uint32_t lecturaCursorPendiente() {
+    uint32_t cursor = leerCursor();
+    File f = LittleFS.open(RUTA_BUFFER, "r");
+    if (!f) return 0;
+    uint32_t pendiente = (f.size() > cursor) ? (f.size() - cursor) : 0;
+    f.close();
+    return pendiente;
 }
+
+// ------------------------------------------------------------
+// SETUP / LOOP
+// ------------------------------------------------------------
 
 void setup() {
     Serial.begin(115200);
+    Serial.setTimeout(50);
 
     // RX2 = GPIO 16, TX2 = GPIO 17 (Arduino Nano a 9600 baud)
     Serial2.begin(9600, SERIAL_8N1, 16, 17);
-
-    conectarWiFiInicial();
-    iniciarRelojNTP();
+    Serial2.setTimeout(50);
 
     // begin(true): formatea la partición si el montaje falla.
     // Ojo: eso borra el buffer — es el caso de flash corrupta.
@@ -234,42 +406,53 @@ void setup() {
                       LittleFS.usedBytes() / 1024);
     }
 
-    mqttClient.setServer(MQTT_SERVER, MQTT_PORT);
-    mqttClient.setBufferSize(512);
+    // Configura Wi-Fi (portal cautivo) y MQTT antes de arrancar NTP.
+    configurarPortal();
+    iniciarRelojNTP();
 }
 
 void loop() {
     unsigned long ahora = millis();
 
-    // --------------------------------------------------------
-    // Reconexiones NO bloqueantes: el loop sigue corriendo y
-    // el buffer acumula mientras tanto. Este es el cambio clave
-    // respecto a las versiones anteriores.
-    // --------------------------------------------------------
+    // Comando por monitor serie: "config" abre el portal para
+    // cambiar de red sin reflashear ni esperar un reinicio.
+    if (Serial.available() > 0) {
+        String cmd = Serial.readStringUntil('\n');
+        cmd.trim();
+        if (cmd.equalsIgnoreCase("config")) {
+            Serial.println("[CFG] Abriendo portal...");
+            wm.startConfigPortal(AP_NAME);
+            cargarConfigMQTT();
+            aplicarConfigMQTT();
+        }
+    }
 
+    // Reconexión NO bloqueante: el loop sigue corriendo y el buffer
+    // acumula mientras tanto. WiFiManager guardó las credenciales.
     if (WiFi.status() != WL_CONNECTED && ahora - ultimoIntentoWiFi > 5000) {
         ultimoIntentoWiFi = ahora;
         Serial.println("[WIFI] Reconectando...");
-        WiFi.disconnect();
-        WiFi.begin(WIFI_SSID, WIFI_PASSWORD);
+        WiFi.reconnect();
     }
 
-    if (!mqttClient.connected() && ahora - ultimoIntentoMQTT > 5000) {
+    if (!mqttClient->connected() && ahora - ultimoIntentoMQTT > 5000) {
         ultimoIntentoMQTT = ahora;
         String clientId = "ESP32_Estacion_";
         clientId += String((uint32_t)ESP.getEfuseMac(), HEX);
 
-        // Autenticación: el broker rechaza conexiones anónimas.
-        if (mqttClient.connect(clientId.c_str(), MQTT_USER, MQTT_PASS)) {
+        bool conectado = strlen(mqtt_user) > 0
+            ? mqttClient->connect(clientId.c_str(), mqtt_user, mqtt_pass)
+            : mqttClient->connect(clientId.c_str());
+
+        if (conectado) {
             Serial.println("[MQTT] Conectado");
         } else {
-            Serial.print("[MQTT] Fallo, rc=");
-            Serial.println(mqttClient.state());
-            // rc=4/5 = credenciales rechazadas; rc=-2 = no alcanza al broker
+            Serial.printf("[MQTT] Fallo, rc=%d (4/5=credenciales, -2=no alcanza)\n",
+                          mqttClient->state());
         }
     }
 
-    mqttClient.loop();
+    mqttClient->loop();
 
     // --------------------------------------------------------
     // 1. Recibir del Nano, enriquecer y ENCOLAR (siempre se
@@ -316,7 +499,7 @@ void loop() {
     //    Solo si hay conexión. Los fallos no avanzan el cursor.
     // --------------------------------------------------------
 
-    if (mqttClient.connected()) {
+    if (mqttClient->connected()) {
         for (uint8_t i = 0; i < MAX_POR_LOOP; i++) {
             if (!publicarSiguienteDelBuffer()) break;
         }
@@ -326,14 +509,4 @@ void loop() {
             compactarBuffer();
         }
     }
-}
-
-// Cantidad de bytes pendientes de confirmación (para el log)
-uint32_t lecturaCursorPendiente() {
-    uint32_t cursor = leerCursor();
-    File f = LittleFS.open(RUTA_BUFFER, "r");
-    if (!f) return 0;
-    uint32_t pendiente = (f.size() > cursor) ? (f.size() - cursor) : 0;
-    f.close();
-    return pendiente;
 }

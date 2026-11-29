@@ -28,15 +28,19 @@ from pathlib import Path
 import paho.mqtt.client as mqtt
 
 DB_PATH = Path(__file__).resolve().parent / "estacion_meteo.db"
-BROKER_IP = "127.0.0.1"
-MQTT_PORT = 1883
 MQTT_TOPIC = "estacion/telemetria"
 
 try:
-    from credentials import MQTT_USER, MQTT_PASS
+    import credentials as _cred
 except ModuleNotFoundError:
-    MQTT_USER = None
-    MQTT_PASS = None
+    _cred = None
+
+# Mismo broker que el backend: local o nube, según credentials.py.
+MQTT_HOST = getattr(_cred, "MQTT_HOST", "127.0.0.1")
+MQTT_PORT = getattr(_cred, "MQTT_PORT", 1883)
+MQTT_TLS = getattr(_cred, "MQTT_TLS", False)
+MQTT_USER = getattr(_cred, "MQTT_USER", None)
+MQTT_PASS = getattr(_cred, "MQTT_PASS", None)
 
 # ------------------------------------------------------------
 # Valores de prueba: inconfundibles pero físicamente plausibles
@@ -73,7 +77,9 @@ def publicar_test():
     if MQTT_USER and MQTT_PASS:
         cliente.username_pw_set(MQTT_USER, MQTT_PASS)
 
-    cliente.connect(BROKER_IP, MQTT_PORT, keepalive=30)
+    if MQTT_TLS:
+        cliente.tls_set()
+    cliente.connect(MQTT_HOST, MQTT_PORT, keepalive=30)
     cliente.loop_start()
 
     ts_epoch = int(time.time())

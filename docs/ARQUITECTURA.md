@@ -9,18 +9,21 @@ sigue como rama de desarrollo con los últimos cambios.
 
 ```mermaid
 flowchart TB
-    subgraph Campo["Campo"]
+    subgraph Campo["Campo (cualquier red con Internet)"]
         BMP["BMP180 I2C"]
         DHT["DHT22 GPIO 2"]
         NANO["Arduino Nano<br/>lee y valida rangos físicos"]
-        ESP["ESP32<br/>puente serial→MQTT,<br/>RSSI, NTP, buffer LittleFS"]
+        ESP["ESP32<br/>puente serial→MQTT,<br/>RSSI, NTP, buffer LittleFS,<br/>portal cautivo"]
         BMP --> NANO
         DHT --> NANO
         NANO -->|"UART 9600 · JSON<br/>por línea"| ESP
     end
 
-    subgraph Servidor["Servidor local"]
-        BROKER[("Mosquitto<br/>puerto 1883<br/>autenticado")]
+    subgraph Nube["Broker MQTT en la nube"]
+        BROKER[("MQTT host:port<br/>TLS opcional<br/>autenticado o público")]
+    end
+
+    subgraph Servidor["Backend (también puede estar en otra red)"]
         BACKEND["FastAPI · backend/main.py"]
         OM["Open-Meteo<br/>modelo numérico"]
         QUEUE["asyncio.Queue"]
@@ -59,7 +62,7 @@ flowchart TB
 ```mermaid
 sequenceDiagram
     participant ESP32
-    participant Broker as Mosquitto
+    participant Broker as Broker MQTT (nube o local)
     participant Paho as Hilo MQTT (paho)
     participant Queue as asyncio.Queue
     participant App as FastAPI (loop)
@@ -99,8 +102,23 @@ Puntos clave:
 
 ## 3. Contrato MQTT
 
-- Broker: `127.0.0.1:1883`, con `allow_anonymous false`. El backend lee
-  `MQTT_USER` / `MQTT_PASS` desde `backend/credentials.py` (gitignoreado).
+- Broker: **configurable**, local o en la nube. El backend lee `MQTT_HOST`,
+  `MQTT_PORT`, `MQTT_TLS`, `MQTT_USER` y `MQTT_PASS` desde
+  `backend/credentials.py` (gitignoreado; plantilla en
+  `backend/credentials.py.example`). Defaults si falta el archivo:
+  `127.0.0.1:1883`, sin TLS ni credenciales.
+- El ESP32 se configura con el portal cautivo `EstacionMeteo-Config`:
+  SSID/contraseña Wi-Fi (WiFiManager) y host/puerto/usuario/password/TLS
+  MQTT (`Preferences`). El portal se reabre enviando `config` por el
+  Monitor Serie. No hace falta reflashear al cambiar de red.
+- Defaults del portal: `broker.hivemq.com:8883` con TLS, sin credenciales.
+  Es público: útil para desarrollo, no privado. Para producción, usar un
+  broker propio autenticado y cargar el mismo host/puerto/TLS en backend
+  y firmware.
+- TLS: si `MQTT_TLS` es verdadero (o el puerto es 8883/443), el backend usa
+  `tls_set()` con las CA del sistema (o `MQTT_CA_CERTS`) y el ESP32 usa
+  `WiFiClientSecure` con `setCACert()` si existe `firmware/ca_cert.h`;
+  si no, `setInsecure()` con aviso por serie (solo desarrollo).
 - Tópico: `estacion/telemetria`, QoS 0, sin retención. Si por una prueba
   quedara un mensaje retenido, `on_message` lo descarta: solo cuenta la
   telemetría recién publicada.

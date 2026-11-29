@@ -28,8 +28,8 @@ SQLite y la difunde a los navegadores por WebSocket.
 flowchart LR
     BMP["BMP180 I2C"] --> NANO["Arduino Nano<br/>validación de rangos"]
     DHT["DHT22 GPIO 2"] --> NANO
-    NANO -->|"UART 9600 · JSON por línea"| ESP["ESP32<br/>RSSI · NTP · buffer LittleFS"]
-    ESP -->|"MQTT 1883<br/>estacion/telemetria"| BROKER[("Mosquitto")]
+    NANO -->|"UART 9600 · JSON por línea"| ESP["ESP32<br/>RSSI · NTP · buffer LittleFS<br/>portal cautivo"]
+    ESP -->|"MQTT 1883/8883 TLS<br/>estacion/telemetria"| BROKER[("Broker MQTT<br/>en la nube")]
     BROKER --> API["FastAPI<br/>backend/main.py"]
     OM["Open-Meteo<br/>salida de modelo"] -->|"viento, lluvia, fallback"| API
     API --> QUEUE["asyncio.Queue"]
@@ -49,7 +49,9 @@ vienen del modelo y viajan con `fuente_viento` / `fuente_lluvia =
 ## Requisitos
 
 - Python 3.12 (probado en Windows).
-- Broker Mosquitto con autenticación (`allow_anonymous false`).
+- Broker MQTT accesible desde la estación y desde el backend: puede ser
+  Mosquitto local o un broker en la nube (recomendado para mover la
+  estación entre redes).
 - Dependencias Python: las de [`backend/requirements.txt`](backend/requirements.txt).
 - Firmware: Arduino IDE con las librerías detalladas en
   [`firmware/README.md`](firmware/README.md).
@@ -66,20 +68,20 @@ pip install -r requirements.txt
 
 ### Credenciales (no versionadas)
 
-- Backend: crear `backend/credentials.py` con:
+- Backend: copiar `backend/credentials.py.example` a `backend/credentials.py`
+  y completar `MQTT_HOST`, `MQTT_PORT`, `MQTT_TLS`, `MQTT_USER` y
+  `MQTT_PASS`. Deben coincidir con la configuración del ESP32.
 
-  ```python
-  MQTT_USER = "usuario_mqtt"
-  MQTT_PASS = "password_mqtt"
-  ```
+  Si el archivo no existe, el backend usa `127.0.0.1:1883` sin TLS ni
+  credenciales. Un broker con `allow_anonymous false` lo rechaza y el log
+  lo indica con `AUTENTICACIÓN RECHAZADA`.
 
-  Si el archivo no existe, el backend conecta sin credenciales y el broker lo
-  rechaza; el log lo indica con `AUTENTICACIÓN RECHAZADA`.
+- Firmware: **no hace falta `credentials.h`**. Al arrancar, el ESP32 levanta
+  el portal cautivo `EstacionMeteo-Config` para cargar Wi-Fi y MQTT. Para
+  reabrirlo, enviar `config` por el Monitor Serie (115200 baud). Ver
+  [`firmware/README.md`](firmware/README.md).
 
-- Firmware: copiar `firmware/credentials.h.example` a `credentials.h` y
-  completar SSID/password Wi-Fi y la IP del broker.
-
-Ambos archivos están en `.gitignore`.
+`credentials.py`, `credentials.h` y `ca_cert.h` están en `.gitignore`.
 
 ### Levantar el backend
 
@@ -103,19 +105,19 @@ Restart-Service EstacionBackend
 ### Probar sin hardware
 
 ```powershell
-mosquitto_pub -h 127.0.0.1 -u USUARIO -P PASSWORD `
+mosquitto_pub -h HOST_DEL_BROKER -p PUERTO -u USUARIO -P PASSWORD `
   -t "estacion/telemetria" `
   -m '{"t_dht":25.5,"humedad":60,"t_bmp":25.0,"presion":1010,"rssi":-55,"ts_epoch":1795836790}'
 ```
 
 ## Configuración
 
-Las constantes están al inicio de `backend/main.py`:
+El broker se configura en `backend/credentials.py` (no versionado). Las
+demás constantes están al inicio de `backend/main.py`:
 
 | Constante | Valor | Uso |
 |---|---|---|
-| `BROKER_IP` | `127.0.0.1` | Host del broker MQTT. |
-| `MQTT_PORT` | `1883` | Puerto MQTT. |
+| `MQTT_HOST` / `MQTT_PORT` / `MQTT_TLS` | `credentials.py` | Host, puerto y TLS del broker (local o nube). |
 | `MQTT_TOPIC` | `estacion/telemetria` | Tópico suscripto. |
 | `ALTURA_M` | `90.0` | Altura de referencia para derivadas. |
 | `LATITUD_ESTACION` / `LONGITUD_ESTACION` | `-31.2262` / `-61.4903` | Punto de interpolación de Open-Meteo (Rafaela, Santa Fe). |
@@ -249,6 +251,7 @@ estacion_meteorologica/
 │   ├── main.py                 # FastAPI: MQTT, WS, REST y tareas
 │   ├── requirements.txt
 │   ├── credentials.py          # gitignoreado
+│   ├── credentials.py.example  # plantilla versionada
 │   └── funciones/
 │       ├── database.py         # Esquema, inserción y consultas
 │       ├── openmeteo.py        # Cliente del modelo + prob_lluvia
@@ -260,7 +263,8 @@ estacion_meteorologica/
 ├── firmware/
 │   ├── Test_Nano_sensores.ino
 │   ├── Test_MQTT_buffer.ino
-│   ├── credentials.h.example
+│   ├── credentials.h.example   # legacy; ya no lo usa el ESP32
+│   ├── ca_cert.h.example       # plantilla de CA para TLS
 │   └── README.md
 ├── frontend/
 │   ├── index.html

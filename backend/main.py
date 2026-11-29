@@ -24,24 +24,36 @@ from funciones.consultar_datos import CLAVES_AGREGADOS, consultar_datos
 
 from funciones.alerta import activar_sonido, evaluar_alertas
 
-# Credenciales MQTT: viven en credentials.py (gitignoreado).
-# Si el archivo no existe, degrada a sin credenciales — pero el
-# broker con allow_anonymous false rechazara la conexion, y el
-# log de MQTT lo hara visible inmediatamente.
+# Configuración MQTT: vive en credentials.py (gitignoreado).
+# El broker puede ser local o remoto (nube); la estación y el backend
+# solo deben coincidir en host/puerto/TLS/tópico. Si el archivo no
+# existe —o es una versión antigua— se usan valores por defecto.
 try:
-    from credentials import MQTT_USER, MQTT_PASS
+    import credentials as _cred
 except ModuleNotFoundError:
-    MQTT_USER = None
-    MQTT_PASS = None
-    print("[MQTT] AVISO: backend/credentials.py no existe - conectando sin credenciales")
+    _cred = None
+    print(
+        "[MQTT] AVISO: backend/credentials.py no existe - "
+        "usando broker local sin credenciales"
+    )
+
+MQTT_HOST = getattr(_cred, "MQTT_HOST", "127.0.0.1")
+MQTT_PORT = getattr(_cred, "MQTT_PORT", 1883)
+MQTT_USER = getattr(_cred, "MQTT_USER", None)
+MQTT_PASS = getattr(_cred, "MQTT_PASS", None)
+# TLS para brokers en la nube (p. ej. 8883). Opcional, por defecto OFF
+# para no romper un Mosquitto local existente.
+MQTT_TLS = getattr(_cred, "MQTT_TLS", False)
+# Ruta a un CA propio (self-signed). Vacío = usar CAs del sistema.
+MQTT_CA_CERTS = getattr(_cred, "MQTT_CA_CERTS", None)
+# Solo para pruebas con certificados auto-firmados SIN CA cargada.
+MQTT_TLS_INSECURE = getattr(_cred, "MQTT_TLS_INSECURE", False)
 
 
 # ============================================================
 # CONFIGURACIÓN
 # ============================================================
 
-BROKER_IP = "127.0.0.1"
-MQTT_PORT = 1883
 MQTT_TOPIC = "estacion/telemetria"
 
 ALTURA_M = 90.0
@@ -932,17 +944,26 @@ def start_mqtt_loop():
     client.on_connect = on_connect
     client.on_disconnect = on_disconnect
 
+    if MQTT_TLS:
+        # ca_certs=None usa el store de CA del sistema (correcto para
+        # brokers públicos). Para CA propia, cargar MQTT_CA_CERTS.
+        client.tls_set(ca_certs=MQTT_CA_CERTS)
+        if MQTT_TLS_INSECURE:
+            client.tls_insecure_set(True)
+            print("[MQTT] AVISO: verificación TLS desactivada (solo pruebas)")
+
     while True:
 
         try:
 
             print(
                 "[MQTT] Conectando al broker "
-                f"{BROKER_IP}:{MQTT_PORT}..."
+                f"{MQTT_HOST}:{MQTT_PORT}"
+                f"{' (TLS)' if MQTT_TLS else ''}..."
             )
 
             client.connect(
-                BROKER_IP,
+                MQTT_HOST,
                 MQTT_PORT,
                 keepalive=60
             )
@@ -1418,6 +1439,8 @@ async def health():
     return {
         "estado": "ok",
         "mqtt": "conectado" if mqtt_conectado else "desconectado",
+        "broker": f"{MQTT_HOST}:{MQTT_PORT}",
+        "mqtt_tls": MQTT_TLS,
         "ultima_medicion": latest_data.get("timestamp"),
         "alertas_activas": len(latest_data.get("alertas") or []),
         "fuente_sensores": latest_data.get("fuente_sensores"),
