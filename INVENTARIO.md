@@ -49,7 +49,8 @@ estacion_meteo/
 │  ├─ credentials.h.example                [git]  # legacy
 │  ├─ ca_cert.h.example                    [git]
 │  ├─ Test_MQTT_buffer.ino                 [git]
-│  └─ Test_Nano_sensores.ino               [git]
+│  ├─ Test_Nano_sensores.ino               [git]
+│  └─ Test_I2C_scanner.ino                 [git]
 └─ frontend/
    ├─ app.js                               [git]
    ├─ index.html                           [git]
@@ -95,7 +96,7 @@ Test_MQTT/
 
 | Ubicación | Archivos | Estado Git |
 |---|---:|---|
-| `Desktop\estacion_meteo` (código) | 37 | 25 versionados + 12 ignorados/generados |
+| `Desktop\estacion_meteo` (código) | 38 | 26 versionados + 12 ignorados/generados |
 | `Desktop\meteo\estacion_meteorologica_datos` | 3 | 3 versionados |
 | `Desktop\meteo\Test_ArduinoNano_MQTT` | 1 | No es repo |
 | `Desktop\meteo\Test_MQTT` | 2 | No es repo |

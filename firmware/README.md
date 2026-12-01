@@ -21,8 +21,9 @@ DHT22 (GPIO 2) ┘
 
 | Archivo | Placa | Función |
 |---|---|---|
-| `Test_Nano_sensores.ino` | Arduino Nano | Lectura BMP180 + DHT22 + BH1750, validación de rangos físicos, reporte de salud (`bmp_ok`, `dht_ok`, `lux_ok`). Envía `lux` en lux. Cadencia: 3 s (mínimo del DHT22: 2 s) |
+| `Test_Nano_sensores.ino` | Arduino Nano | Lectura BMP180 + DHT22 + BH1750, validación de rangos físicos, reporte de salud (`bmp_ok`, `dht_ok`, `lux_ok`). Envía `lux` en lux. Autodetecta BH1750 en `0x23`/`0x5C`. Cadencia: 3 s (mínimo del DHT22: 2 s) |
 | `Test_MQTT_buffer.ino` | ESP32 | Pasarela serial→MQTT con **buffer local en LittleFS** (log + cursor), portal cautivo, NTP, TLS opcional y reconexiones no bloqueantes |
+| `Test_I2C_scanner.ino` | Arduino Nano | Diagnóstico: escanea el bus I2C y lista las direcciones que responden. No es parte del firmware de producción |
 
 ## Configuración (sin reflashear)
 
@@ -71,11 +72,37 @@ en `.gitignore`: **nunca subirlos al repositorio**.
 | GND | GND | **Obligatorio**: referencia común |
 
 - BMP180: I2C (SDA/SCL a A4/A5 del Nano), alimentación 3.3/5 V según módulo
-- BH1750: comparte I2C (A4/A5), dirección `0x23` con ADDR a GND (si ADDR
-  queda a 3.3 V usa `0x5C`). Alimentación 3.3 V del módulo; modo continuo
-  de alta resolución, ~1 lux de resolución
+- BH1750: comparte I2C (A4/A5), dirección `0x23` con ADDR a GND y `0x5C`
+  con ADDR a VCC. **No dejar ADDR flotante.** Alimentación según el módulo
+  (muchos GY-302 aceptan 3.3–5 V; otros son solo 3.3 V). Modo continuo de
+  alta resolución, ~1 lux de resolución
 - DHT22: datos al GPIO 2 del Nano, resistencia pull-up de 10 kΩ entre
   datos y VCC (muchos módulos la traen integrada)
+
+### Diagnóstico: BH1750 no detectado
+
+El sketch actual prueba automáticamente `0x23` y `0x5C`. Si falla, imprime
+el error y escanea el bus I2C. Para aislar el problema:
+
+1. Flashear `Test_I2C_scanner.ino` en el Nano y abrir el Monitor Serie a
+   9600 baud.
+2. Interpretar el resultado:
+
+   | Resultado | Causa probable |
+   |---|---|
+   | Aparece `0x77` pero no `0x23`/`0x5C` | El bus funciona; revisar alimentación, GND o el pin ADDR del BH1750. |
+   | No aparece nada | SDA/SCL invertidos, falta GND común, módulos sin alimentación o bus trabado. |
+   | Aparece `0x5C` | El firmware ya lo autodetecta; si usás otro sketch, declarar `BH1750 lightMeter(0x5C);`. |
+   | Aparece `0x23` y aun así falla | Probar otro módulo/cable; revisar que el BMP180 y el BH1750 no compartan una protoboard defectuosa. |
+
+3. Revisar el cableado: en el Nano, **SDA = A4** y **SCL = A5** (también
+   están en el header junto a AREF). GND del BH1750, BMP180, DHT22 y Nano
+   debe ser común.
+4. Confirmar la tensión del módulo BH1750. Si es solo 3.3 V, no alimentarlo
+   con 5 V. Las líneas I2C del Nano son de 5 V: usar un módulo con level
+   shifter/regulador o un adaptador lógico.
+5. Evitar cables largos o protoboard con contactos flojos; probar el BH1750
+   solo, sin el BMP180, para descartar una rama del bus.
 
 ## Buffer del ESP32 (LittleFS)
 

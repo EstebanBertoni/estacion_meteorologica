@@ -263,6 +263,7 @@ estacion_meteorologica/
 ├── firmware/
 │   ├── Test_Nano_sensores.ino
 │   ├── Test_MQTT_buffer.ino
+│   ├── Test_I2C_scanner.ino     # diagnóstico del bus I2C
 │   ├── credentials.h.example   # legacy; ya no lo usa el ESP32
 │   ├── ca_cert.h.example       # plantilla de CA para TLS
 │   └── README.md
