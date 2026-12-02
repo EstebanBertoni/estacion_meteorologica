@@ -71,6 +71,11 @@ pip install -r requirements.txt
 - Backend: copiar `backend/credentials.py.example` a `backend/credentials.py`
   y completar `MQTT_HOST`, `MQTT_PORT`, `MQTT_TLS`, `MQTT_USER` y
   `MQTT_PASS`. Deben coincidir con la configuración del ESP32.
+  Para un broker en la nube con EMQX Serverless, seguir
+  [`docs/MQTT_NUBE.md`](docs/MQTT_NUBE.md). El host de este proyecto es
+  `f0f06e6f.ala.us-east-1.emqxsl.com`, puerto `8883`, TLS activado y
+  usuario `estacion-meteo`. La contraseña se carga solo en el archivo local
+  y en el portal del ESP32.
 
   Si el archivo no existe, el backend usa `127.0.0.1:1883` sin TLS ni
   credenciales. Un broker con `allow_anonymous false` lo rechaza y el log
@@ -112,8 +117,9 @@ mosquitto_pub -h HOST_DEL_BROKER -p PUERTO -u USUARIO -P PASSWORD `
 
 ## Configuración
 
-El broker se configura en `backend/credentials.py` (no versionado). Las
-demás constantes están al inicio de `backend/main.py`:
+El broker se configura en `backend/credentials.py` (no versionado). La guía
+para usar EMQX Serverless está en [`docs/MQTT_NUBE.md`](docs/MQTT_NUBE.md).
+Las demás constantes están al inicio de `backend/main.py`:
 
 | Constante | Valor | Uso |
 |---|---|---|
@@ -259,7 +265,8 @@ estacion_meteorologica/
 │       ├── alerta.py           # Umbrales, cooldown y sonido
 │       └── sucriber.py         # Suscriptor de depuración
 ├── docs/
-│   └── ARQUITECTURA.md
+│   ├── ARQUITECTURA.md
+│   └── MQTT_NUBE.md            # guía de broker EMQX Serverless
 ├── firmware/
 │   ├── Test_Nano_sensores.ino
 │   ├── Test_MQTT_buffer.ino

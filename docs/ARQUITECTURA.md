@@ -111,6 +111,9 @@ Puntos clave:
   SSID/contraseña Wi-Fi (WiFiManager) y host/puerto/usuario/password/TLS
   MQTT (`Preferences`). El portal se reabre enviando `config` por el
   Monitor Serie. No hace falta reflashear al cambiar de red.
+- Deployment actual del proyecto: **EMQX Serverless** en
+  `f0f06e6f.ala.us-east-1.emqxsl.com:8883`, TLS activado y usuario
+  `estacion-meteo`. Guía paso a paso en `docs/MQTT_NUBE.md`.
 - Defaults del portal: `broker.hivemq.com:8883` con TLS, sin credenciales.
   Es público: útil para desarrollo, no privado. Para producción, usar un
   broker propio autenticado y cargar el mismo host/puerto/TLS en backend
