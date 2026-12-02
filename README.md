@@ -269,7 +269,10 @@ estacion_meteorologica/
 │   └── MQTT_NUBE.md            # guía de broker EMQX Serverless
 ├── firmware/
 │   ├── Test_Nano_sensores.ino
-│   ├── Test_MQTT_buffer.ino
+│   ├── Test_MQTT_buffer/
+│   │   ├── Test_MQTT_buffer.ino
+│   │   ├── wifi_redes.h.example # plantilla de varias redes Wi-Fi
+│   │   └── wifi_redes.h         # gitignoreado, claves reales
 │   ├── Test_I2C_scanner.ino     # diagnóstico del bus I2C
 │   ├── credentials.h.example   # legacy; ya no lo usa el ESP32
 │   ├── ca_cert.h.example       # plantilla de CA para TLS

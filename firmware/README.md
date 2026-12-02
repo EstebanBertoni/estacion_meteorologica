@@ -22,18 +22,20 @@ DHT22 (GPIO 2) ┘
 | Archivo | Placa | Función |
 |---|---|---|
 | `Test_Nano_sensores.ino` | Arduino Nano | Lectura BMP180 + DHT22 + BH1750, validación de rangos físicos, reporte de salud (`bmp_ok`, `dht_ok`, `lux_ok`). Envía `lux` en lux. Autodetecta BH1750 en `0x23`/`0x5C`. Cadencia: 3 s (mínimo del DHT22: 2 s) |
-| `Test_MQTT_buffer.ino` | ESP32 | Pasarela serial→MQTT con **buffer local en LittleFS** (log + cursor), portal cautivo, NTP, TLS opcional y reconexiones no bloqueantes |
+| `Test_MQTT_buffer/Test_MQTT_buffer.ino` | ESP32 | Pasarela serial→MQTT con **buffer local en LittleFS** (log + cursor), portal cautivo, lista de varias Wi-Fi (`WiFiMulti`), NTP, TLS opcional y reconexiones no bloqueantes |
 | `Test_I2C_scanner.ino` | Arduino Nano | Diagnóstico: escanea el bus I2C y lista las direcciones que responden. No es parte del firmware de producción |
 
 ## Configuración (sin reflashear)
 
-`Test_MQTT_buffer.ino` **no usa `credentials.h`**. Al arrancar:
+`Test_MQTT_buffer/Test_MQTT_buffer.ino` **no usa `credentials.h`**. Al arrancar:
 
-1. Intenta conectarse a la Wi-Fi guardada.
-2. Si no puede, levanta el AP **`EstacionMeteo-Config`** (portal cautivo).
-3. En el portal se cargan: SSID/contraseña Wi-Fi y los parámetros MQTT
+1. Intenta las redes de `wifi_redes.h` (si existe) con `WiFiMulti`, eligiendo
+   la de mejor señal entre las que estén disponibles.
+2. Si ninguna aparece, intenta la Wi-Fi guardada por WiFiManager.
+3. Si tampoco puede, levanta el AP **`EstacionMeteo-Config`** (portal cautivo).
+4. En el portal se cargan: SSID/contraseña Wi-Fi y los parámetros MQTT
    (`host`, `puerto`, `usuario`, `password`, `TLS 1/0`).
-4. Al guardar, los parámetros MQTT se escriben en `Preferences` (NVS) y
+5. Al guardar, los parámetros MQTT se escriben en `Preferences` (NVS) y
    sobreviven reinicios y flasheos. Las credenciales Wi-Fi las guarda
    WiFiManager.
 
@@ -44,6 +46,29 @@ un broker propio con autenticación.
 
 Para volver a abrir el portal sin reiniciar, enviar `config` por el Monitor
 Serie del ESP32 (115200 baud). El portal se cierra solo a los 180 s.
+
+### Varias redes Wi-Fi (`wifi_redes.h`)
+
+`WiFiManager` recuerda **una** red. Para que el ESP32 pruebe varias redes
+conocidas automáticamente se usa `WiFiMulti` con una lista local:
+
+1. Copiar `wifi_redes.h.example` como `wifi_redes.h` en la **misma carpeta
+   del sketch** (`firmware/Test_MQTT_buffer/`).
+2. Completar la lista:
+
+```cpp
+static const RedWiFi REDES_WIFI[] = {
+    {"Casa", "clave_de_casa"},
+    {"Trabajo", "clave_de_trabajo"},
+    {"Celular", "clave_del_hotspot"},
+};
+```
+
+3. Compilar y flashear. El firmware prueba esas redes al arrancar y al
+   reconectar; si ninguna está disponible, usa el portal como respaldo.
+
+`wifi_redes.h` está en `.gitignore`: **no se sube al repositorio**. La
+plantilla `wifi_redes.h.example` sí se versiona, sin claves reales.
 
 En Arduino IDE, para el ESP32: Partition Scheme = **"Default 4MB with
 spiffs"** (necesario: ahí vive el buffer LittleFS). Para el Nano: si el
@@ -60,8 +85,9 @@ flasheo falla con error de sincronización, probar la variante de placa
 - El backend debe usar el **mismo** host/puerto/TLS en
   `backend/credentials.py`.
 
-Los archivos `credentials.h`, `ca_cert.h` y `backend/credentials.py` están
-en `.gitignore`: **nunca subirlos al repositorio**.
+Los archivos `credentials.h`, `ca_cert.h`, `wifi_redes.h` y
+`backend/credentials.py` están en `.gitignore`: **nunca subirlos al
+repositorio**.
 
 ## Cableado
 

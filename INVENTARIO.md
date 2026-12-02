@@ -4,7 +4,7 @@ Actualizado: 2026-12-02. Se listan las rutas absolutas trabajadas, excluyendo el
 
 ## 1. Repo de código — `C:\Users\esteb\Desktop\estacion_meteo`
 
-**45 archivos en disco · 28 versionados por Git · 17 ignorados/generados**
+**47 archivos en disco · 29 versionados por Git · 18 ignorados/generados**
 
 ```
 estacion_meteo/
@@ -49,7 +49,10 @@ estacion_meteo/
 │  ├─ README.md                            [git]
 │  ├─ credentials.h.example                [git]  # legacy
 │  ├─ ca_cert.h.example                    [git]
-│  ├─ Test_MQTT_buffer.ino                 [git]
+│  ├─ Test_MQTT_buffer/
+│  │  ├─ Test_MQTT_buffer.ino              [git]
+│  │  ├─ wifi_redes.h.example              [git]
+│  │  └─ wifi_redes.h                      [local / ignorado — claves Wi-Fi]
 │  ├─ Test_Nano_sensores.ino               [git]
 │  └─ Test_I2C_scanner.ino                 [git]
 └─ frontend/
@@ -60,7 +63,7 @@ estacion_meteo/
       └─ cloud-sun.svg                     [git]
 ```
 
-Los archivos **no versionados** incluyen `backend/credentials.py`, `backend/estacion_meteo.db`, `backend/logs/backend.log`, `.vscode/settings.json` y los `.pyc` de `__pycache__`.
+Los archivos **no versionados** incluyen `backend/credentials.py`, `backend/estacion_meteo.db`, `backend/logs/backend.log`, `firmware/Test_MQTT_buffer/wifi_redes.h`, `.vscode/settings.json` y los `.pyc` de `__pycache__`.
 
 ## 2. Repo de datos — `C:\Users\esteb\Desktop\meteo\estacion_meteorologica_datos`
 
@@ -97,8 +100,8 @@ Test_MQTT/
 
 | Ubicación | Archivos | Estado Git |
 |---|---:|---|
-| `Desktop\estacion_meteo` (código) | 45 | 28 versionados + 17 ignorados/generados |
+| `Desktop\estacion_meteo` (código) | 47 | 29 versionados + 18 ignorados/generados |
 | `Desktop\meteo\estacion_meteorologica_datos` | 3 | 3 versionados |
 | `Desktop\meteo\Test_ArduinoNano_MQTT` | 1 | No es repo |
 | `Desktop\meteo\Test_MQTT` | 2 | No es repo |
-| **Total** | **51** | — |
+| **Total** | **53** | — |

@@ -94,7 +94,7 @@ Verificar <http://127.0.0.1:8000/health>:
 
 ## Paso 5: ESP32
 
-1. Flashear `firmware/Test_MQTT_buffer.ino`.
+1. Flashear `firmware/Test_MQTT_buffer/Test_MQTT_buffer.ino`.
 2. Abrir Monitor Serie a 115200 baud.
 3. Conectarse a `EstacionMeteo-Config` o entrar a `http://192.168.4.1`.
 4. Cargar:

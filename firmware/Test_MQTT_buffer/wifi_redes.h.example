@@ -1,0 +1,21 @@
+#pragma once
+
+// ============================================================
+// REDES WI-FI CONOCIDAS
+//
+// Copiar este archivo como wifi_redes.h en esta misma carpeta
+// (junto al .ino) y completar con las redes reales.
+//
+// wifi_redes.h está en .gitignore: las claves NO se suben a Git.
+// ============================================================
+
+struct RedWiFi {
+    const char* ssid;
+    const char* pass;
+};
+
+static const RedWiFi REDES_WIFI[] = {
+    {"Casa", "clave_de_casa"},
+    {"Trabajo", "clave_de_trabajo"},
+    // {"Celular", "clave_del_hotspot"},
+};

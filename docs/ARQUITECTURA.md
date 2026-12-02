@@ -107,10 +107,13 @@ Puntos clave:
   `backend/credentials.py` (gitignoreado; plantilla en
   `backend/credentials.py.example`). Defaults si falta el archivo:
   `127.0.0.1:1883`, sin TLS ni credenciales.
-- El ESP32 se configura con el portal cautivo `EstacionMeteo-Config`:
-  SSID/contraseña Wi-Fi (WiFiManager) y host/puerto/usuario/password/TLS
-  MQTT (`Preferences`). El portal se reabre enviando `config` por el
-  Monitor Serie. No hace falta reflashear al cambiar de red.
+- Wi-Fi del ESP32: prueba una lista local de redes conocidas con
+  `WiFiMulti` (`firmware/Test_MQTT_buffer/wifi_redes.h`, gitignoreado;
+  plantilla `wifi_redes.h.example`). Si ninguna está disponible, usa
+  WiFiManager y el portal cautivo `EstacionMeteo-Config`. El portal también
+  carga host/puerto/usuario/password/TLS MQTT en `Preferences`. Se reabre
+  enviando `config` por el Monitor Serie. No hace falta reflashear para
+  cambiar de red usando el portal.
 - Deployment actual del proyecto: **EMQX Serverless** en
   `f0f06e6f.ala.us-east-1.emqxsl.com:8883`, TLS activado y usuario
   `estacion-meteo`. Guía paso a paso en `docs/MQTT_NUBE.md`.

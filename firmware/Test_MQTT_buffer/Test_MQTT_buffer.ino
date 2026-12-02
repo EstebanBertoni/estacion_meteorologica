@@ -1,4 +1,5 @@
 #include <WiFi.h>
+#include <WiFiMulti.h>
 #include <WiFiManager.h>
 #include <PubSubClient.h>
 #include <WiFiClientSecure.h>
@@ -8,6 +9,19 @@
 #include <time.h>
 #include <cstring>
 #include <cstdlib>
+
+// Lista de redes conocidas (opcional). Copiar wifi_redes.h.example
+// como wifi_redes.h en esta misma carpeta y completar SSID/clave.
+// El archivo real está en .gitignore: nunca se sube al repositorio.
+#if __has_include("wifi_redes.h")
+#include "wifi_redes.h"
+#else
+struct RedWiFi {
+    const char* ssid;
+    const char* pass;
+};
+static const RedWiFi REDES_WIFI[] = {{"", ""}};
+#endif
 
 // CA opcional para TLS con certificado propio. Si no existe el archivo
 // o no define MQTT_ROOT_CA, se usa setInsecure() (SOLO desarrollo).
@@ -27,9 +41,9 @@
 // buffer y se reenvían (en orden, con su ts_epoch original)
 // cuando todo vuelve.
 //
-// Wi-Fi y MQTT se configuran desde un portal cautivo; no hace
-// falta reflashear al cambiar de red. La configuración MQTT se
-// guarda en Preferences (NVS) y sobrevive reinicios y flasheos.
+// Wi-Fi: lista local de redes conocidas (wifi_redes.h) con WiFiMulti
+// y, como respaldo, portal cautivo. La configuración MQTT se guarda
+// en Preferences (NVS) y sobrevive reinicios y flasheos.
 // ============================================================
 
 // Defaults de la primera ejecución. El portal permite cambiarlos.
@@ -60,6 +74,7 @@ char mqtt_pass[64]  = MQTT_PASS_DEFAULT;
 char mqtt_tls[4]    = MQTT_TLS_DEFAULT;
 
 WiFiManager wm;
+WiFiMulti wifiMulti;
 WiFiManagerParameter* paramHost = nullptr;
 WiFiManagerParameter* paramPort = nullptr;
 WiFiManagerParameter* paramUser = nullptr;
@@ -79,6 +94,8 @@ void cargarConfigMQTT();
 void aplicarConfigMQTT();
 void guardarParametrosCallback();
 void configurarPortal();
+void iniciarWiFi();
+void registrarRedActualWiFiMulti();
 uint32_t lecturaCursorPendiente();
 
 // ------------------------------------------------------------
@@ -245,12 +262,61 @@ void configurarPortal() {
     } else {
         Serial.printf("[CFG] Wi-Fi '%s' - IP %s\n",
                       WiFi.SSID().c_str(), WiFi.localIP().toString().c_str());
+        registrarRedActualWiFiMulti();
     }
 
     // Si el usuario guardó en el portal, el callback ya escribió
     // Preferences. Recargar cubre también el caso de arranque sin portal.
     cargarConfigMQTT();
     aplicarConfigMQTT();
+}
+
+// Agrega la red conectada actualmente a la lista en memoria de WiFiMulti.
+// Así una red cargada por el portal también se usa en esta sesión.
+void registrarRedActualWiFiMulti() {
+    if (WiFi.status() != WL_CONNECTED) return;
+
+    String ssid = WiFi.SSID();
+    String pass = WiFi.psk();
+    if (ssid.length() == 0) return;
+
+    if (wifiMulti.addAP(ssid.c_str(), pass.c_str())) {
+        Serial.printf("[WIFI] Red actual en WiFiMulti: '%s'\n", ssid.c_str());
+    }
+}
+
+// Intenta primero las redes de wifi_redes.h. Si ninguna responde,
+// abre el portal cautivo para cargar/actualizar una red.
+void iniciarWiFi() {
+    WiFi.mode(WIFI_STA);
+    WiFi.setAutoReconnect(true);
+
+    for (const RedWiFi& red : REDES_WIFI) {
+        if (red.ssid == nullptr || strlen(red.ssid) == 0) continue;
+
+        if (wifiMulti.addAP(red.ssid, red.pass)) {
+            Serial.printf("[WIFI] Red conocida: '%s'\n", red.ssid);
+        } else {
+            Serial.printf("[WIFI] ERROR al agregar red: '%s'\n", red.ssid);
+        }
+    }
+
+    // No expulsar una red cargada por el portal solo porque no está
+    // en la lista estática.
+    wifiMulti.setStrictMode(false);
+
+    Serial.println("[WIFI] Buscando redes conocidas...");
+    if (wifiMulti.run(10000) == WL_CONNECTED) {
+        Serial.printf("[WIFI] Conectado a '%s' - IP %s\n",
+                      WiFi.SSID().c_str(), WiFi.localIP().toString().c_str());
+        registrarRedActualWiFiMulti();
+        cargarConfigMQTT();
+        aplicarConfigMQTT();
+        return;
+    }
+
+    Serial.println("[WIFI] Sin red conocida: abriendo portal...");
+    configurarPortal();
 }
 
 // ------------------------------------------------------------
@@ -406,8 +472,9 @@ void setup() {
                       LittleFS.usedBytes() / 1024);
     }
 
-    // Configura Wi-Fi (portal cautivo) y MQTT antes de arrancar NTP.
-    configurarPortal();
+    // Configura Wi-Fi (lista conocida o portal cautivo) y MQTT
+    // antes de arrancar NTP.
+    iniciarWiFi();
     iniciarRelojNTP();
 }
 
@@ -422,17 +489,21 @@ void loop() {
         if (cmd.equalsIgnoreCase("config")) {
             Serial.println("[CFG] Abriendo portal...");
             wm.startConfigPortal(AP_NAME);
+            registrarRedActualWiFiMulti();
             cargarConfigMQTT();
             aplicarConfigMQTT();
         }
     }
 
-    // Reconexión NO bloqueante: el loop sigue corriendo y el buffer
-    // acumula mientras tanto. WiFiManager guardó las credenciales.
+    // Reconexión: prueba la lista conocida y, si no hay match,
+    // deja que el stack reutilice la última red guardada. El buffer
+    // sigue acumulando mientras tanto.
     if (WiFi.status() != WL_CONNECTED && ahora - ultimoIntentoWiFi > 5000) {
         ultimoIntentoWiFi = ahora;
-        Serial.println("[WIFI] Reconectando...");
-        WiFi.reconnect();
+        Serial.println("[WIFI] Buscando red...");
+        if (wifiMulti.run(5000) != WL_CONNECTED) {
+            WiFi.reconnect();
+        }
     }
 
     if (!mqttClient->connected() && ahora - ultimoIntentoMQTT > 5000) {
