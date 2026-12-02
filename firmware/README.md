@@ -135,6 +135,30 @@ medición → encolar en flash → publish() → si OK: avanzar cursor
 | DHT sensor library | 1.4.x | Nano (DHT22) |
 | BH1750 (claws/BH1750) | 1.x | Nano (BH1750, `readLightLevel()` en lux) |
 
+### Error: `WiFiManager.h: No such file or directory`
+
+Falta instalar la librería **WiFiManager de tzapu**. No alcanza con el
+paquete ESP32 ni con la librería `WiFi` que viene incluida.
+
+En Arduino IDE:
+
+1. **Herramientas → Administrar bibliotecas**.
+2. Buscar `WiFiManager`.
+3. Instalar **WiFiManager by tzapu** (no un fork con otro nombre).
+4. Verificar que también estén `PubSubClient` y `ArduinoJson`.
+5. Reiniciar Arduino IDE si el error persiste.
+6. Seleccionar la placa **ESP32 Dev Module** antes de compilar.
+
+Con `arduino-cli`:
+
+```powershell
+arduino-cli core install esp32:esp32
+arduino-cli lib install WiFiManager
+arduino-cli lib install PubSubClient
+arduino-cli lib install ArduinoJson
+arduino-cli compile --fqbn esp32:esp32:esp32 firmware\Test_MQTT_buffer
+```
+
 ## Verificación post-flasheo
 
 1. Monitor serie del Nano (9600): un JSON por línea cada 3 s con
