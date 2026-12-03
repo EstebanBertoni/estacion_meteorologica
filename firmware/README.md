@@ -215,6 +215,40 @@ arduino-cli lib install ArduinoJson
 arduino-cli compile --fqbn esp32:esp32:esp32 firmware\Test_MQTT_buffer
 ```
 
+## Flasheo por CLI (ESP32)
+
+El ESP32 se puede subir sin abrir el IDE. En esta placa conviene usar el
+esquema `huge_app` y **115200 baudios**:
+
+```powershell
+arduino-cli compile `
+  --fqbn "esp32:esp32:esp32:PartitionScheme=huge_app" `
+  firmware\Test_MQTT_buffer
+
+arduino-cli upload `
+  -p COM7 `
+  --fqbn "esp32:esp32:esp32:PartitionScheme=huge_app,UploadSpeed=115200" `
+  firmware\Test_MQTT_buffer
+```
+
+Cambiar `COM7` por el puerto real (Administrador de dispositivos →
+Puertos COM). El esquema `huge_app` es obligatorio: el firmware con TLS,
+Wi-FiManager y ArduinoJson no entra en el esquema por defecto.
+
+### Problemas frecuentes al flashear
+
+| Mensaje | Causa y solución |
+|---|---|
+| `Wrong boot mode detected (0x13)` / `The chip needs to be in download mode` | La placa arrancó la aplicación en vez del bootloader. Mantener **BOOT** apretado **durante toda la subida** (no alcanza con la secuencia BOOT+EN si se suelta antes de que esptool conecte). Al terminar, soltar BOOT y pulsar EN/RST. |
+| `Unable to verify flash chip connection` al cambiar de velocidad | El adaptador CP210x de esta placa no es estable a 921600. Usar `UploadSpeed=115200` en el FQBN. |
+| El puerto se reinicia al abrirlo y vuelve al modo normal | Ocurre al abrir el monitor serie antes de subir. Cerrar el monitor serie y mantener BOOT durante la subida. |
+| `A fatal error occurred: Could not open COMx` | Puerto ocupado por el Monitor Serie o por otra terminal. Cerrarlo y reintentar. |
+| Después de subir queda en `DOWNLOAD_BOOT` | BOOT quedó apretado. Soltarlo y pulsar EN/RST una vez. |
+
+Verificar el arranque por serie (115200) antes de dar el flasheo por bueno:
+debe aparecer `[FS] LittleFS OK`, `[MQTT] Conectado` y, con `estado`,
+`Buffer max` con el límite calculado.
+
 ## Verificación post-flasheo
 
 1. Monitor serie del Nano (9600): un JSON por línea cada 3 s con
