@@ -100,6 +100,7 @@ void iniciarWiFi();
 void registrarRedActualWiFiMulti();
 void procesarComandoMQTT(String comando);
 void imprimirEstado();
+void recuperarBufferTemporal();
 uint32_t lecturaCursorPendiente();
 
 // ------------------------------------------------------------
@@ -113,12 +114,13 @@ const char* RUTA_BUFFER = "/buffer.log";
 const char* RUTA_CURSOR = "/cursor.txt";
 const char* RUTA_TEMP   = "/buffer.tmp";
 
-// Política de tamaño: LittleFS tiene ~1.5 MB en el esquema por
-// defecto. Con ~200 bytes por medición, 900 KB ≈ 4.500 mediciones
-// ≈ 3.75 h de autonomía sin conexión a cadencia de 3 s.
-const size_t BUFFER_MAX_BYTES      = 900 * 1024;
-// Se compacta (se borra el tramo ya enviado) a partir de este consumo.
-const size_t COMPACTAR_UMBRAL      = 256 * 1024;
+// Política de tamaño: se calcula al montar LittleFS. El buffer usa como
+// máximo la mitad del espacio útil, descontando una reserva para metadatos,
+// cursor y el temporal de compactación. Así la compactación siempre tiene
+// espacio para copiar el tramo pendiente antes de borrar el original.
+const size_t BUFFER_RESERVA_BYTES  = 64 * 1024;
+size_t bufferMaxBytes              = 0;  // se calcula en setup()
+size_t bufferCompactarBytes        = 0;  // se calcula en setup()
 // Máximo de publicaciones por vuelta de loop (evita monopolizarlo).
 const uint8_t MAX_POR_LOOP         = 5;
 
@@ -351,8 +353,14 @@ void imprimirEstado() {
         mqtt_host, mqtt_port, usaTLS() ? "si" : "no", mqtt_user);
 
     Serial.printf("[ESTADO] Tópico: %s\n", MQTT_TOPIC);
-    Serial.printf("[ESTADO] Buffer pendiente: %u bytes\n",
-                  lecturaCursorPendiente());
+    size_t total = LittleFS.totalBytes();
+    size_t usado = LittleFS.usedBytes();
+    size_t libre = (total > usado) ? total - usado : 0;
+    Serial.printf(
+        "[ESTADO] Buffer: %u/%u KB usados | max %u KB | libre %u KB | pendiente %u bytes\n",
+        (unsigned)(usado / 1024), (unsigned)(total / 1024),
+        (unsigned)(bufferMaxBytes / 1024), (unsigned)(libre / 1024),
+        lecturaCursorPendiente());
 }
 
 // Agrega la red conectada actualmente a la lista en memoria de WiFiMulti.
@@ -433,8 +441,28 @@ bool encolar(const String& json) {
     size_t tamano = f ? f.size() : 0;
     if (f) f.close();
 
-    if (tamano >= BUFFER_MAX_BYTES) {
-        Serial.println("[BUFFER] LLENO — medición descartada");
+    const size_t necesarios = json.length() + 1;  // JSON + '\n'
+
+    if (bufferMaxBytes == 0) {
+        Serial.println("[BUFFER] ERROR: buffer sin capacidad (LittleFS no montó)");
+        return false;
+    }
+
+    if (tamano + necesarios > bufferMaxBytes) {
+        Serial.printf("[BUFFER] LLENO (%u/%u KB) — medición descartada\n",
+                      (unsigned)(tamano / 1024),
+                      (unsigned)(bufferMaxBytes / 1024));
+        return false;
+    }
+
+    // La reserva evita llegar al 100% del filesystem y deja espacio para
+    // la compactación aunque el buffer esté en su tamaño máximo.
+    size_t total = LittleFS.totalBytes();
+    size_t usado = LittleFS.usedBytes();
+    size_t libre = (total > usado) ? total - usado : 0;
+    if (libre < necesarios + BUFFER_RESERVA_BYTES) {
+        Serial.printf("[BUFFER] SIN ESPACIO (%u KB libres) — medición descartada\n",
+                      (unsigned)(libre / 1024));
         return false;
     }
 
@@ -443,9 +471,22 @@ bool encolar(const String& json) {
         Serial.println("[BUFFER] ERROR: no se pudo abrir para escribir");
         return false;
     }
-    f.print(json);
-    f.print('\n');
+
+    size_t escritos = f.print(json);
+    escritos += f.print('\n');
+    f.flush();
+    size_t tamanoFinal = f.size();
     f.close();
+
+    // Verificar que la línea quedó completa: una escritura corta dejaría
+    // un JSON truncado y el siguiente registro pegado en la misma línea.
+    if (escritos != necesarios || tamanoFinal != tamano + necesarios) {
+        Serial.printf(
+            "[BUFFER] ERROR escritura incompleta (%u/%u bytes, tamaño %u)\n",
+            (unsigned)escritos, (unsigned)necesarios, (unsigned)tamanoFinal);
+        return false;
+    }
+
     return true;
 }
 
@@ -485,14 +526,16 @@ bool publicarSiguienteDelBuffer() {
 }
 
 // Reescribe el archivo dejando solo lo pendiente y resetea el cursor.
-// Se ejecuta solo cuando no hay nada por publicar, para no interferir.
+// Se ejecuta cuando el tramo confirmado supera el umbral.
 void compactarBuffer() {
     uint32_t cursor = leerCursor();
 
     File origen = LittleFS.open(RUTA_BUFFER, "r");
     if (!origen) return;
 
-    if (cursor >= origen.size()) {
+    size_t tamano = origen.size();
+
+    if (cursor >= tamano) {
         // Nada pendiente: vaciar el log directamente.
         origen.close();
         LittleFS.remove(RUTA_BUFFER);
@@ -501,10 +544,26 @@ void compactarBuffer() {
         return;
     }
 
+    size_t pendiente = tamano - cursor;
+
+    // Nunca intentar compactar sin espacio para el temporal: si falta,
+    // se deja el buffer como está y se reintenta en la próxima vuelta.
+    size_t total = LittleFS.totalBytes();
+    size_t usado = LittleFS.usedBytes();
+    size_t libre = (total > usado) ? total - usado : 0;
+    if (libre < pendiente + BUFFER_RESERVA_BYTES) {
+        origen.close();
+        Serial.printf(
+            "[BUFFER] Compactación omitida: %u KB pendientes, %u KB libres\n",
+            (unsigned)(pendiente / 1024), (unsigned)(libre / 1024));
+        return;
+    }
+
     origen.seek(cursor);
     File destino = LittleFS.open(RUTA_TEMP, "w");
     if (!destino) {
         origen.close();
+        Serial.println("[BUFFER] ERROR: no se pudo crear buffer.tmp");
         return;
     }
 
@@ -512,16 +571,57 @@ void compactarBuffer() {
     uint8_t bloque[512];
     while (origen.available()) {
         size_t leidos = origen.read(bloque, sizeof(bloque));
+        if (leidos == 0) break;
         destino.write(bloque, leidos);
     }
+    size_t copiado = destino.size();
     origen.close();
     destino.close();
 
-    LittleFS.remove(RUTA_BUFFER);
-    LittleFS.rename(RUTA_TEMP, RUTA_BUFFER);
+    if (copiado != pendiente) {
+        LittleFS.remove(RUTA_TEMP);
+        Serial.printf("[BUFFER] ERROR compactación: %u/%u bytes copiados\n",
+                      (unsigned)copiado, (unsigned)pendiente);
+        return;
+    }
+
+    if (!LittleFS.remove(RUTA_BUFFER)) {
+        LittleFS.remove(RUTA_TEMP);
+        Serial.println("[BUFFER] ERROR: no se pudo borrar el buffer original");
+        return;
+    }
+
+    if (!LittleFS.rename(RUTA_TEMP, RUTA_BUFFER)) {
+        // El temporal queda completo; recuperarBufferTemporal() lo restaura
+        // en el próximo arranque y el cursor 0 lo vuelve a publicar.
+        Serial.println("[BUFFER] ERROR: no se pudo renombrar buffer.tmp");
+        return;
+    }
+
     guardarCursor(0);
 
     Serial.println("[BUFFER] Compactado: tramo confirmado eliminado");
+}
+
+// Recupera un buffer.tmp dejado por un corte durante la compactación.
+// - Si el original desapareció (corte entre remove y rename), el temporal
+//   tiene el tramo pendiente completo: se restaura y se publica desde 0.
+// - Si el original existe, el temporal es una copia incompleta: se descarta.
+void recuperarBufferTemporal() {
+    if (!LittleFS.exists(RUTA_TEMP)) return;
+
+    if (!LittleFS.exists(RUTA_BUFFER)) {
+        if (LittleFS.rename(RUTA_TEMP, RUTA_BUFFER)) {
+            guardarCursor(0);
+            Serial.println("[BUFFER] Recuperado buffer.tmp tras corte");
+        } else {
+            Serial.println("[BUFFER] ERROR: no se pudo recuperar buffer.tmp");
+        }
+        return;
+    }
+
+    LittleFS.remove(RUTA_TEMP);
+    Serial.println("[BUFFER] buffer.tmp incompleto eliminado");
 }
 
 // Cantidad de bytes pendientes de confirmación (para el log)
@@ -551,9 +651,28 @@ void setup() {
     if (!LittleFS.begin(true)) {
         Serial.println("[FS] ERROR CRÍTICO: no hay buffer disponible");
     } else {
-        Serial.printf("[FS] LittleFS OK. Total: %u KB, usado: %u KB\n",
-                      LittleFS.totalBytes() / 1024,
-                      LittleFS.usedBytes() / 1024);
+        size_t total = LittleFS.totalBytes();
+        size_t usado = LittleFS.usedBytes();
+
+        // Mitad del espacio útil menos la reserva: garantiza que el
+        // temporal de compactación siempre quepa junto al original.
+        bufferMaxBytes = (total > 2 * BUFFER_RESERVA_BYTES)
+            ? (total - BUFFER_RESERVA_BYTES) / 2
+            : total / 4;
+        bufferCompactarBytes = bufferMaxBytes / 2;
+
+        Serial.printf(
+            "[FS] LittleFS OK. Total: %u KB, usado: %u KB, libre: %u KB\n",
+            (unsigned)(total / 1024), (unsigned)(usado / 1024),
+            (unsigned)((total > usado ? total - usado : 0) / 1024));
+        Serial.printf(
+            "[FS] Buffer max: %u KB (compacta desde %u KB)\n",
+            (unsigned)(bufferMaxBytes / 1024),
+            (unsigned)(bufferCompactarBytes / 1024));
+
+        // Si quedó un temporal de una compactación interrumpida, resolverlo
+        // antes de leer el cursor.
+        recuperarBufferTemporal();
     }
 
     // Configura Wi-Fi (lista conocida o portal cautivo) y MQTT
@@ -670,8 +789,10 @@ void loop() {
             if (!publicarSiguienteDelBuffer()) break;
         }
 
-        // 3. Compactación: solo cuando el buffer está al día
-        if (leerCursor() >= COMPACTAR_UMBRAL) {
+        // 3. Compactación: borra el tramo ya confirmado cuando supera
+        //    el umbral calculado en setup().
+        if (bufferCompactarBytes > 0 &&
+            leerCursor() >= bufferCompactarBytes) {
             compactarBuffer();
         }
     }
