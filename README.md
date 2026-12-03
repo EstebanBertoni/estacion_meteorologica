@@ -296,7 +296,8 @@ estacion_meteorologica/
 │       └── sucriber.py         # Suscriptor de depuración
 ├── docs/
 │   ├── ARQUITECTURA.md
-│   └── MQTT_NUBE.md            # guía de broker EMQX Serverless
+│   ├── MQTT_NUBE.md            # guía de broker EMQX Serverless
+│   └── PENDIENTES.md           # backlog priorizado
 ├── firmware/
 │   ├── Test_Nano_sensores.ino
 │   ├── Test_MQTT_buffer/
@@ -340,3 +341,9 @@ leer la [guía de validación](https://github.com/EstebanBertoni/estacion_meteor
   rutas `../frontend`.
 - La procedencia del viento y la lluvia es modelo; nunca debe presentarse como
   medición instrumental de la estación.
+
+## Pendientes
+
+El backlog actualizado (compactación del buffer, inicio de sesión y
+administración remota, recursos del sistema en tiempo real y temperatura del
+chip con gráfico) está en [`docs/PENDIENTES.md`](docs/PENDIENTES.md).
