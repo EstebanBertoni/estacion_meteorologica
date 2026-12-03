@@ -109,7 +109,24 @@ Verificar <http://127.0.0.1:8000/health>:
 | MQTT password | La clave del paso 3 |
 | TLS | `1` |
 
-Para reabrir el portal sin reflashear, enviar `config` por serie.
+Para reabrir el portal sin reflashear, enviar `config` por el Monitor
+Serie (115200 baud). Funciona aunque el ESP32 ya esté conectado a Wi-Fi.
+
+**Alternativa sin portal:** en el Monitor Serie, enviar en una sola línea:
+
+```text
+mqtt f0f06e6f.ala.us-east-1.emqxsl.com 8883 estacion-meteo <clave-del-paso-3> 1
+```
+
+El firmware guarda el host, puerto, usuario, clave y TLS en `Preferences`,
+se reconecta y no imprime la clave. Para confirmar dónde está apuntando:
+
+```text
+estado
+```
+
+Debe mostrar `broker=f0f06e6f.ala.us-east-1.emqxsl.com:8883`, `TLS=si` y
+`usuario='estacion-meteo'`.
 
 ## Paso 6: prueba rápida con MQTTX
 
@@ -134,6 +151,7 @@ buzón funciona.
 | No conecta | Host mal copiado, puerto `1883` o TLS apagado. |
 | `/health` sigue local | Falta reiniciar `EstacionBackend` con permisos de administrador. |
 | No llegan datos | Backend y ESP32 no usan el mismo host o el mismo tópico. |
+| `/health` dice `mqtt: conectado` pero sigue `open-meteo (fallback)` | El backend está bien; el ESP32 no publica. Enviar `estado` por serie y verificar broker, TLS y que reciba datos del Nano (`[BUFFER] Encolado`). |
 | Aparece cobro | `Spend Limit` quedó mayor que 0. |
 
 EMQX apaga un deployment sin clientes conectados durante 30 días. Con la

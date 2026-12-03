@@ -47,6 +47,26 @@ un broker propio con autenticación.
 Para volver a abrir el portal sin reiniciar, enviar `config` por el Monitor
 Serie del ESP32 (115200 baud). El portal se cierra solo a los 180 s.
 
+### Comandos por Monitor Serie
+
+El Monitor Serie (115200 baud, con fin de línea) acepta:
+
+| Comando | Efecto |
+|---|---|
+| `config` | Abre el portal `EstacionMeteo-Config`, incluso si el ESP32 ya está conectado a Wi-Fi. Incluye los campos MQTT. |
+| `estado` | Muestra Wi-Fi, broker, TLS, tópico y bytes pendientes del buffer. No muestra la clave. |
+| `mqtt <host> <puerto> <usuario> <clave> <tls>` | Guarda y aplica la configuración MQTT sin abrir el portal. `tls` es `1` o `0`. |
+| `ayuda` | Recuerda los comandos disponibles. |
+
+Ejemplo para pasar de un broker local a EMQX:
+
+```text
+mqtt f0f06e6f.ala.us-east-1.emqxsl.com 8883 estacion-meteo MI_CLAVE 1
+```
+
+La clave no se imprime en el log. No debe contener espacios: en ese caso,
+usar el portal.
+
 ### Varias redes Wi-Fi (`wifi_redes.h`)
 
 `WiFiManager` recuerda **una** red. Para que el ESP32 pruebe varias redes

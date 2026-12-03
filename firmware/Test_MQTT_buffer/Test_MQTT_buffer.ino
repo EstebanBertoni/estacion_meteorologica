@@ -93,9 +93,13 @@ unsigned long ultimoIntentoMQTT  = 0;
 void cargarConfigMQTT();
 void aplicarConfigMQTT();
 void guardarParametrosCallback();
+void guardarConfigMQTTEnPrefs();
+void prepararPortalMQTT();
 void configurarPortal();
 void iniciarWiFi();
 void registrarRedActualWiFiMulti();
+void procesarComandoMQTT(String comando);
+void imprimirEstado();
 uint32_t lecturaCursorPendiente();
 
 // ------------------------------------------------------------
@@ -180,6 +184,11 @@ void cargarConfigMQTT() {
 }
 
 void aplicarConfigMQTT() {
+    // Si cambió el host/puerto/TLS, cerrar la conexión anterior antes
+    // de apuntar al otro cliente (plain vs. secure).
+    mqttPlain.disconnect();
+    mqttSecure.disconnect();
+
     if (usaTLS()) {
         #ifdef MQTT_ROOT_CA
         espSecureClient.setCACert(MQTT_ROOT_CA);
@@ -214,6 +223,12 @@ void guardarParametrosCallback() {
     }
     if (strcmp(mqtt_tls, "1") != 0) strlcpy(mqtt_tls, "0", sizeof(mqtt_tls));
 
+    guardarConfigMQTTEnPrefs();
+}
+
+// Escribe la configuración MQTT actual en Preferences y la aplica.
+// Se usa desde el portal y desde el comando serie "mqtt ...".
+void guardarConfigMQTTEnPrefs() {
     Preferences prefs;
     if (prefs.begin("estacion", false)) {
         prefs.putString("mqtt_host", mqtt_host);
@@ -226,9 +241,13 @@ void guardarParametrosCallback() {
 
     Serial.println("[CFG] Parámetros MQTT guardados en Preferences");
     aplicarConfigMQTT();
+    ultimoIntentoMQTT = 0;  // reintentar ya, sin esperar 5 s
 }
 
-void configurarPortal() {
+// Crea (una sola vez) los campos MQTT del portal y refresca sus valores.
+// Separado de autoConnect para poder abrir el portal a demanda con "config"
+// aunque el ESP32 ya esté conectado por WiFiMulti.
+void prepararPortalMQTT() {
     cargarConfigMQTT();
 
     if (paramHost == nullptr) {
@@ -254,7 +273,18 @@ void configurarPortal() {
         wm.setSaveParamsCallback(guardarParametrosCallback);
         wm.setConnectTimeout(30);
         wm.setConfigPortalTimeout(180);
+    } else {
+        // Refrescar por si la configuración cambió por el comando serie.
+        paramHost->setValue(mqtt_host, sizeof(mqtt_host));
+        paramPort->setValue(mqtt_port, sizeof(mqtt_port));
+        paramUser->setValue(mqtt_user, sizeof(mqtt_user));
+        paramPass->setValue(mqtt_pass, sizeof(mqtt_pass));
+        paramTls->setValue(mqtt_tls, sizeof(mqtt_tls));
     }
+}
+
+void configurarPortal() {
+    prepararPortalMQTT();
 
     Serial.printf("[CFG] Portal cautivo: '%s'\n", AP_NAME);
     if (!wm.autoConnect(AP_NAME)) {
@@ -269,6 +299,60 @@ void configurarPortal() {
     // Preferences. Recargar cubre también el caso de arranque sin portal.
     cargarConfigMQTT();
     aplicarConfigMQTT();
+}
+
+// Comando serie: mqtt <host> <puerto> <usuario> <clave> <tls>
+// Permite configurar la nube sin abrir el portal. La clave no se imprime.
+void procesarComandoMQTT(String comando) {
+    char host[128];
+    char port[8];
+    char user[64];
+    char pass[64];
+    char tls[4];
+
+    int leidos = sscanf(
+        comando.c_str() + 5, "%127s %7s %63s %63s %3s",
+        host, port, user, pass, tls);
+
+    if (leidos != 5) {
+        Serial.println("[CMD] Uso: mqtt <host> <puerto> <usuario> <clave> <tls>");
+        return;
+    }
+
+    int puerto = atoi(port);
+    if (puerto <= 0 || puerto > 65535) {
+        Serial.println("[CMD] Puerto inválido");
+        return;
+    }
+
+    if (strcmp(tls, "1") != 0) strlcpy(tls, "0", sizeof(tls));
+
+    strlcpy(mqtt_host, host, sizeof(mqtt_host));
+    strlcpy(mqtt_port, port, sizeof(mqtt_port));
+    strlcpy(mqtt_user, user, sizeof(mqtt_user));
+    strlcpy(mqtt_pass, pass, sizeof(mqtt_pass));
+    strlcpy(mqtt_tls, tls, sizeof(mqtt_tls));
+
+    Serial.printf("[CMD] Configurando MQTT %s:%s (TLS=%s, usuario=%s)\n",
+                  mqtt_host, mqtt_port, mqtt_tls, mqtt_user);
+    guardarConfigMQTTEnPrefs();
+}
+
+// Comando serie "estado": resume Wi-Fi, MQTT y buffer sin mostrar la clave.
+void imprimirEstado() {
+    Serial.printf(
+        "[ESTADO] WiFi: %s | SSID='%s' | IP=%s | RSSI=%d dBm\n",
+        WiFi.status() == WL_CONNECTED ? "conectado" : "desconectado",
+        WiFi.SSID().c_str(), WiFi.localIP().toString().c_str(), WiFi.RSSI());
+
+    Serial.printf(
+        "[ESTADO] MQTT: %s | broker=%s:%s | TLS=%s | usuario='%s'\n",
+        mqttClient->connected() ? "conectado" : "desconectado",
+        mqtt_host, mqtt_port, usaTLS() ? "si" : "no", mqtt_user);
+
+    Serial.printf("[ESTADO] Tópico: %s\n", MQTT_TOPIC);
+    Serial.printf("[ESTADO] Buffer pendiente: %u bytes\n",
+                  lecturaCursorPendiente());
 }
 
 // Agrega la red conectada actualmente a la lista en memoria de WiFiMulti.
@@ -488,10 +572,21 @@ void loop() {
         cmd.trim();
         if (cmd.equalsIgnoreCase("config")) {
             Serial.println("[CFG] Abriendo portal...");
+            prepararPortalMQTT();
             wm.startConfigPortal(AP_NAME);
             registrarRedActualWiFiMulti();
             cargarConfigMQTT();
             aplicarConfigMQTT();
+        } else if (cmd.equalsIgnoreCase("estado")) {
+            imprimirEstado();
+        } else if (cmd.length() > 5 &&
+                   cmd.substring(0, 5).equalsIgnoreCase("mqtt ")) {
+            procesarComandoMQTT(cmd);
+        } else if (cmd.equalsIgnoreCase("ayuda") ||
+                   cmd.equalsIgnoreCase("help")) {
+            Serial.println(
+                "[CMD] config | estado | "
+                "mqtt <host> <puerto> <usuario> <clave> <tls>");
         }
     }
 
