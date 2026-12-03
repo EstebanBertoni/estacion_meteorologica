@@ -197,6 +197,9 @@ const estadisticasDiv = document.getElementById("estadisticas");
 const graficoDiv = document.getElementById("grafico");
 const notaDetalle = document.getElementById("notaDetalle");
 const tablaDatos = document.getElementById("tablaDatos");
+const alertasDiv = document.getElementById("alertas");
+const alertasLista = document.getElementById("alertasLista");
+const alertasCerrar = document.getElementById("alertasCerrar");
 const reduceMotion = window.matchMedia("(prefers-reduced-motion: reduce)");
 
 // Historial por clave para las sparklines (alimentado por el WebSocket).
@@ -213,6 +216,10 @@ let ultimoDatoMs = 0;
 let ultimoDatos = {};
 let ultimasFilas = [];
 let tarjetaSeleccionada = null;
+
+// Firma de las alertas visibles: permite reabrir el banner solo cuando
+// cambia la lista, y respetar que el usuario lo haya cerrado.
+let firmaAlertas = "";
 
 // ------------------------------------------------------------
 // UTILIDADES
@@ -476,6 +483,55 @@ function actualizarDashboard(datos) {
     }
 
     if (tarjetaSeleccionada) dibujarDetalle(tarjetaSeleccionada, true);
+
+    if ("alertas" in datos) actualizarAlertas(datos.alertas);
+}
+
+// ------------------------------------------------------------
+// ALERTAS VISUALES
+// ------------------------------------------------------------
+
+// Muestra los mensajes que calcula el backend (mismo texto que el log).
+// Si el usuario cierra el banner, permanece oculto hasta que cambie la
+// lista; cuando se desactivan todas las alertas, se reinicia el estado.
+function actualizarAlertas(alertas) {
+    if (!alertasDiv || !alertasLista) return;
+
+    const lista = Array.isArray(alertas)
+        ? alertas.filter(mensaje => typeof mensaje === "string" && mensaje.trim())
+        : [];
+
+    if (!lista.length) {
+        alertasDiv.hidden = true;
+        alertasLista.replaceChildren();
+        firmaAlertas = "";
+        return;
+    }
+
+    const firma = lista.join(" | ");
+
+    // Ya visible con el mismo contenido, o cerrado por el usuario: no tocar.
+    if (firma === firmaAlertas) return;
+
+    alertasLista.replaceChildren(...lista.map(mensaje => {
+        const item = document.createElement("li");
+        item.textContent = mensaje;
+        return item;
+    }));
+
+    firmaAlertas = firma;
+    alertasDiv.hidden = false;
+    alertasDiv.classList.remove("entrando");
+    void alertasDiv.offsetWidth;   // reinicia la animación de entrada
+    alertasDiv.classList.add("entrando");
+}
+
+if (alertasCerrar) {
+    alertasCerrar.addEventListener("click", () => {
+        if (!alertasDiv) return;
+        alertasDiv.hidden = true;
+        // firmaAlertas se conserva: si no cambia la lista, no reaparece.
+    });
 }
 
 function actualizarValor(el, valor) {
