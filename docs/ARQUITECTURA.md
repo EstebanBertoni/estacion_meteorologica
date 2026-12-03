@@ -334,6 +334,7 @@ Ver la [guía de validación](https://github.com/EstebanBertoni/estacion_meteoro
 | Agregados que desaparecen | El WebSocket difundía el payload MQTT crudo. | Resuelto: se difunde `dict(latest_data)`. |
 | Sin telemetría | Fallback de Open-Meteo marcado como tal. | Probado con la placa apagada (28/11/2026): entrada y retorno automáticos. |
 | SQLite en asyncio | Consultas, cierre de minutos e inserción usan `to_thread`. | Aceptable para el volumen actual. |
+| Buffer LittleFS | Un límite fijo de 900 KB superaba los 896 KB reales de `huge_app` y las escrituras no se verificaban. | Resuelto: límite dinámico a la mitad del espacio útil, reserva de 64 KB, escritura verificada y recuperación de `buffer.tmp` tras un corte. |
 | Seguridad | MQTT autenticado; CORS `*` y HTTP/WS sin autenticación. | Apto solo para red local. |
 
 **Lección sobre la limpieza de duplicados:** `fecha_hora` tiene resolución de

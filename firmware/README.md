@@ -160,11 +160,21 @@ medición → encolar en flash → publish() → si OK: avanzar cursor
                                 └→ si falla: el mensaje queda en el buffer
 ```
 
-- **Capacidad:** ~900 KB ≈ 4.500 mediciones ≈ 3,75 h sin conexión (a 3 s)
+- **Capacidad:** se calcula al montar LittleFS: mitad del espacio útil menos
+  64 KB de reserva para metadatos y compactación. Con la partición
+  `huge_app` (~896 KB) son ~416 KB ≈ 2.000 mediciones ≈ 1,7 h sin conexión
+  a cadencia de 3 s. El límite nunca llega al 100% del filesystem.
 - **Política de buffer lleno:** se descarta la medición NUEVA (FIFO — la
   continuidad del histórico tiene prioridad sobre la frescura)
-- **Compactación:** al superar 256 KB de tramo confirmado, se reescribe
-  el archivo sin el tramo ya enviado
+- **Escrituras verificadas:** si `print()` no escribe la línea completa, se
+  registra `[BUFFER] ERROR escritura incompleta` en lugar de dar por válido
+  un JSON truncado.
+- **Compactación:** cuando el tramo confirmado supera la mitad del máximo,
+  se copia el tramo pendiente a `buffer.tmp`, se verifica el tamaño copiado
+  y recién entonces se reemplaza el original. Si no hay espacio, se omite y
+  se reintenta; un `buffer.tmp` dejado por un corte se recupera al arrancar.
+- **Diagnóstico:** el comando `estado` muestra KB usados, máximo, libres y
+  bytes pendientes.
 - **Timestamp:** `ts_epoch` en UTC solo si NTP sincronizó (`horaValida()`
   verifica el año); si no, `null` explícito — nunca una hora falsa
 - El buffer **sobrevive** reinicios y flasheos (partición LittleFS
