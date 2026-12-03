@@ -10,6 +10,10 @@ import sqlite3
 # ------------------------------------------------------------
 DB_PATH = Path(__file__).resolve().parent.parent / "estacion_meteo.db"
 
+# Copias de seguridad consistentes de la base (ver `respaldar_base_datos`).
+# La carpeta está en .gitignore: nunca se sube al repositorio.
+BACKUP_DIR = DB_PATH.parent / "backups"
+
 # Hora local de la estación (Argentina, UTC-3). El "día" de los
 # agregados es el día local, no el UTC de los timestamps guardados.
 ZONA_LOCAL = timezone(timedelta(hours=-3))
@@ -294,3 +298,69 @@ def obtener_ultima_referencia() -> dict | None:
     row = cursor.fetchone()
     conn.close()
     return dict(row) if row else None
+
+
+def respaldar_base_datos(retener: int = 8) -> dict:
+    """Copia consistente de la base SQLite y verifica la copia.
+
+    Se usa la API `sqlite3.Connection.backup`, que copia páginas de forma
+    transaccional: no hace falta cerrar el backend ni detener las
+    escrituras. Una copia manual del archivo podría quedar inconsistente
+    si coincide con una escritura o con el WAL activo.
+
+    La copia se guarda en `backend/backups/` y se conservan las últimas
+    `retener` (0 o negativo = sin límite). Devuelve un resumen con la
+    ruta, el tamaño, la verificación y las copias eliminadas.
+    """
+    if not DB_PATH.exists():
+        raise FileNotFoundError(f"No existe la base de datos: {DB_PATH}")
+
+    BACKUP_DIR.mkdir(parents=True, exist_ok=True)
+
+    ahora = datetime.now(timezone.utc)
+    destino = BACKUP_DIR / f"estacion_meteo_{ahora:%Y%m%d_%H%M%S_%fZ}.db"
+
+    origen = sqlite3.connect(DB_PATH)
+    copia = sqlite3.connect(destino)
+    try:
+        origen.backup(copia)
+        copia.commit()
+    finally:
+        copia.close()
+        origen.close()
+
+    # Verificación: una copia que no pasa integrity_check se descarta.
+    verificacion = sqlite3.connect(destino)
+    try:
+        resultado = verificacion.execute("PRAGMA integrity_check").fetchone()[0]
+        filas = verificacion.execute(
+            "SELECT COUNT(*) FROM mediciones"
+        ).fetchone()[0]
+    finally:
+        verificacion.close()
+
+    if resultado != "ok":
+        destino.unlink(missing_ok=True)
+        raise sqlite3.DatabaseError(
+            f"La copia no pasó integrity_check: {resultado}"
+        )
+
+    eliminados = []
+    if retener > 0:
+        copias = sorted(BACKUP_DIR.glob("estacion_meteo_*.db"))
+        for vieja in copias[:-retener]:
+            try:
+                vieja.unlink()
+                eliminados.append(vieja.name)
+            except OSError as error:
+                print(f"[DB] No se pudo borrar la copia {vieja.name}: {error}")
+
+    return {
+        "cuando": ahora.isoformat(timespec="seconds"),
+        "archivo": destino.name,
+        "ruta": str(destino),
+        "bytes": destino.stat().st_size,
+        "filas": filas,
+        "verificacion": resultado,
+        "eliminados": eliminados,
+    }

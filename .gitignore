@@ -11,6 +11,7 @@ venv/
 # --- Bases de datos: la DB vive en el disco, no en Git ---
 *.db
 *.sqlite3
+backend/backups/
 
 # --- Logs del servicio (rotan en disco, nunca en Git) ---
 logs/
