@@ -133,6 +133,8 @@ Las demás constantes están al inicio de `backend/main.py`:
 | `FALLBACK_CHEQUEO_S` | `10.0` | Frecuencia con que se chequea el silencio MQTT. |
 | `FALLBACK_INTERVALO_S` | `60.0` | Cadencia de publicación del fallback en la base y el WebSocket. |
 | `INTERVALO_RECONEXION_MQTT` | `5` | Reintento de conexión al broker. |
+| `INTERVALO_RESPALDO_S` | `21600` | Cada cuánto se copia la base (6 h). |
+| `RESPALDOS_A_RETENER` | `8` | Copias que se conservan en `backend/backups/`. |
 
 ## Contrato MQTT
 
@@ -182,6 +184,11 @@ la alarma en un hilo aparte con **cooldown de 60 s** (archivo MP3 incluido, con
 beep del sistema como respaldo). Los mensajes activos se exponen en el campo
 `alertas` del WebSocket y se registran en el log.
 
+El dashboard muestra esos mismos mensajes en un **banner accesible**
+(`role="alert"`, `aria-live="assertive"`) sobre las tarjetas. Se puede cerrar
+con la ×; si la lista cambia, vuelve a aparecer. Cuando no hay alertas, el
+banner se oculta por completo.
+
 ## Agregados diarios
 
 `tarea_agregados()` recalcula cada 60 s, sobre el día local (UTC-3):
@@ -226,7 +233,16 @@ Ejemplo de `/health`:
   "ultima_medicion": "2026-11-28T04:19:06+00:00",
   "alertas_activas": 0,
   "fuente_sensores": "estacion",
-  "usando_fallback": false
+  "usando_fallback": false,
+  "respaldo": {
+    "cuando": "2026-11-28T07:00:20+00:00",
+    "archivo": "estacion_meteo_20261128_070020_123456Z.db",
+    "bytes": 3387392,
+    "filas": 14502,
+    "verificacion": "ok",
+    "ok": true,
+    "error": null
+  }
 }
 ```
 
@@ -243,6 +259,20 @@ Ejemplo de `/health`:
   `lluvia_mm_h` y `prob_lluvia`.
 
 Las migraciones `ALTER TABLE` son automáticas para bases preexistentes.
+
+### Respaldo automático
+
+`tarea_respaldo()` copia la base cada **6 horas** a `backend/backups/` usando
+`sqlite3.Connection.backup`: es una copia transaccional, consistente aunque el
+backend siga escribiendo (no se debe copiar el `.db` a mano). Cada copia se
+verifica con `PRAGMA integrity_check`; si no pasa, se descarta. Se conservan
+las últimas **8** copias (~2 días) y el resultado se expone en `/health` como
+`respaldo`.
+
+- Formato: `estacion_meteo_AAAAMMDD_HHMMSS_microZ.db`.
+- La carpeta está en `.gitignore`: las copias nunca se suben al repositorio.
+- Si falla, el error queda en `/health` (`respaldo.ok = false`) y en el log
+  como `[RESPALDO ERROR]`; la tarea se reintenta en el siguiente ciclo.
 
 ## Firmware
 

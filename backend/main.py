@@ -18,6 +18,7 @@ from funciones.database import (
     insertar_referencia,
     obtener_historial,
     obtener_ultima_referencia,
+    respaldar_base_datos,
 )
 from funciones.openmeteo import obtener_openmeteo
 from funciones.consultar_datos import CLAVES_AGREGADOS, consultar_datos
@@ -86,6 +87,13 @@ FALLBACK_SENSOR_S = 60.0
 FALLBACK_CHEQUEO_S = 10.0
 FALLBACK_INTERVALO_S = 60.0
 FALLBACK_REFERENCIA_MAX_EDAD_S = 300.0
+
+# Respaldo automático de SQLite. La copia es consistente (API backup),
+# se verifica con PRAGMA integrity_check y se conservan las últimas N.
+# Cada 6 h son ~4 copias/día: con retención de 8 cubre ~2 días.
+INTERVALO_RESPALDO_S = 6 * 60 * 60
+RESPALDO_INICIAL_S = 20.0
+RESPALDOS_A_RETENER = 8
 
 # Coordenadas de la estación (Rafaela, Santa Fe, Argentina).
 # Son la ubicación del microclima: la referencia del modelo se
@@ -178,6 +186,17 @@ ultima_referencia_ms = None
 usando_fallback = False
 # Momento del último intento de publicar fallback (no de cada chequeo).
 ultimo_fallback_ms = None
+
+# Resultado del último respaldo de SQLite, expuesto en /health.
+ultimo_respaldo = {
+    "cuando": None,
+    "archivo": None,
+    "bytes": None,
+    "filas": None,
+    "verificacion": None,
+    "ok": None,
+    "error": None,
+}
 
 mqtt_queue = asyncio.Queue()
 
@@ -1325,6 +1344,59 @@ async def tarea_agregados():
 
 
 # ============================================================
+# RESPALDO AUTOMÁTICO DE SQLITE
+# ============================================================
+
+async def tarea_respaldo():
+    """Copia la base cada INTERVALO_RESPALDO_S sin frenar el event loop.
+
+    `respaldar_base_datos` usa la API de backup de SQLite y verifica la
+    copia; se ejecuta en un hilo aparte vía `asyncio.to_thread`.
+    """
+    global ultimo_respaldo
+
+    await asyncio.sleep(RESPALDO_INICIAL_S)
+
+    while True:
+        try:
+            resultado = await asyncio.to_thread(
+                respaldar_base_datos, RESPALDOS_A_RETENER
+            )
+
+            ultimo_respaldo.update({
+                **resultado,
+                "ok": True,
+                "error": None,
+            })
+
+            print(
+                "[RESPALDO] "
+                f"{resultado['archivo']} "
+                f"({resultado['bytes'] / 1024:.0f} KB, "
+                f"{resultado['filas']} filas, "
+                f"integridad={resultado['verificacion']})"
+            )
+
+            if resultado["eliminados"]:
+                print(
+                    "[RESPALDO] Copias antiguas eliminadas: "
+                    + ", ".join(resultado["eliminados"])
+                )
+
+        except Exception as error:
+            ultimo_respaldo.update({
+                "cuando": datetime.now(timezone.utc).isoformat(
+                    timespec="seconds"
+                ),
+                "ok": False,
+                "error": str(error),
+            })
+            print(f"[RESPALDO ERROR] {error}")
+
+        await asyncio.sleep(INTERVALO_RESPALDO_S)
+
+
+# ============================================================
 # LIFESPAN DE FASTAPI
 # ============================================================
 
@@ -1376,6 +1448,10 @@ async def lifespan(app: FastAPI):
 
     asyncio.create_task(
         tarea_agregados()
+    )
+
+    asyncio.create_task(
+        tarea_respaldo()
     )
 
     print(
@@ -1445,6 +1521,7 @@ async def health():
         "alertas_activas": len(latest_data.get("alertas") or []),
         "fuente_sensores": latest_data.get("fuente_sensores"),
         "usando_fallback": usando_fallback,
+        "respaldo": {**ultimo_respaldo},
     }
 
 

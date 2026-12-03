@@ -216,6 +216,73 @@ h1 { font-size: 1.4rem; font-weight: 650; margin: 0; }
 .status-dot.connected { background: var(--ok); }
 .status-dot.stale { background: var(--warn); }
 
+/* ---------------- Banner de alertas ---------------- */
+
+.alertas {
+  width: 100%;
+  max-width: 960px;
+  display: flex;
+  align-items: flex-start;
+  gap: .75rem;
+  margin-bottom: 1rem;
+  padding: .85rem 1rem;
+  border-radius: 14px;
+  border: 1px solid color-mix(in srgb, var(--bad) 45%, var(--line));
+  background: color-mix(in srgb, var(--bad) 11%, var(--card));
+  color: var(--text);
+  box-shadow: 0 10px 30px color-mix(in srgb, var(--bad) 20%, transparent);
+  position: relative;
+  z-index: 1;
+}
+
+.alertas[hidden] { display: none; }
+
+.alertas.entrando {
+  animation: entrarAlerta 0.4s cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+.alertas-icono {
+  font-size: 1.3rem;
+  line-height: 1.2;
+  flex: 0 0 auto;
+}
+
+.alertas-cuerpo {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.alertas-titulo {
+  margin: 0 0 .3rem;
+  font-size: .95rem;
+  font-weight: 650;
+  color: color-mix(in srgb, var(--bad) 72%, var(--text));
+}
+
+.alertas-lista {
+  margin: 0;
+  padding-left: 1.15rem;
+  display: flex;
+  flex-direction: column;
+  gap: .2rem;
+  font-size: .9rem;
+  line-height: 1.4;
+}
+
+.alertas-cerrar {
+  flex: 0 0 auto;
+  border: 0;
+  background: transparent;
+  color: var(--sub);
+  font-size: 1.35rem;
+  line-height: 1;
+  padding: 0 .15rem;
+  cursor: pointer;
+  border-radius: 6px;
+}
+
+.alertas-cerrar:hover { color: var(--text); }
+
 /* ---------------- Dashboard ---------------- */
 
 main {
@@ -566,6 +633,11 @@ footer {
 @keyframes entrarDetalle {
   from { opacity: 0; transform: translateY(20px) scale(0.985); filter: blur(4px); }
   to { opacity: 1; transform: translateY(0) scale(1); filter: blur(0); }
+}
+
+@keyframes entrarAlerta {
+  from { opacity: 0; transform: translateY(-8px); }
+  to { opacity: 1; transform: translateY(0); }
 }
 
 @keyframes shimmer { to { background-position: -200% 0; } }

@@ -292,6 +292,9 @@ erDiagram
   `referencia_openmeteo.fecha_observacion`.
 - `DB_PATH` es absoluto (`backend/estacion_meteo.db`), calculado desde
   `__file__`. Ya no puede haber dos bases según el directorio de trabajo.
+- `respaldar_base_datos()` copia a `backend/backups/` con
+  `sqlite3.Connection.backup` (consistente con la base abierta), verifica con
+  `PRAGMA integrity_check` y conserva las últimas 8 copias.
 
 ## 9. Tareas y concurrencia
 
@@ -304,6 +307,7 @@ erDiagram
 | `tarea_referencia()` | asyncio task | 5 s iniciales, luego 900 s | Consulta Open-Meteo, inserta referencia, actualiza viento/lluvia y alertas. |
 | `tarea_agregados()` | asyncio task | 5 s iniciales, luego 15 s | Recalcula agregados con `asyncio.to_thread` y hace broadcast. |
 | `tarea_fallback_sensores()` | asyncio task | Chequeo cada 10 s, publicación cada 60 s | Publica datos del modelo si no hay MQTT válido. |
+| `tarea_respaldo()` | asyncio task | 20 s iniciales, luego 6 h | Copia consistente de SQLite con `to_thread`, verifica integridad y rota las copias. |
 | WebSocket del navegador | JS en el cliente | Reconexión con `setTimeout` de 3 s | Indicador "Desconectado / Conectando / En vivo / Reconectando". |
 
 Las consultas a SQLite y el cierre de minutos se hacen con `asyncio.to_thread`
@@ -334,6 +338,8 @@ Ver la [guía de validación](https://github.com/EstebanBertoni/estacion_meteoro
 | Agregados que desaparecen | El WebSocket difundía el payload MQTT crudo. | Resuelto: se difunde `dict(latest_data)`. |
 | Sin telemetría | Fallback de Open-Meteo marcado como tal. | Probado con la placa apagada (28/11/2026): entrada y retorno automáticos. |
 | SQLite en asyncio | Consultas, cierre de minutos e inserción usan `to_thread`. | Aceptable para el volumen actual. |
+| Sin respaldo | La base era un único archivo sin copias propias. | Resuelto: copia cada 6 h con API de SQLite, `integrity_check` y retención de 8 copias; estado en `/health`. |
+| Alertas invisibles | El backend calculaba y sonaba las alertas, pero el dashboard no las mostraba. | Resuelto: banner accesible con `datos.alertas`, cierre manual y reapertura al cambiar la lista. |
 | Buffer LittleFS | Un límite fijo de 900 KB superaba los 896 KB reales de `huge_app` y las escrituras no se verificaban. | Resuelto: límite dinámico a la mitad del espacio útil, reserva de 64 KB, escritura verificada y recuperación de `buffer.tmp` tras un corte. |
 | Seguridad | MQTT autenticado; CORS `*` y HTTP/WS sin autenticación. | Apto solo para red local. |
 

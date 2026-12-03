@@ -32,6 +32,15 @@
     </div>
   </header>
 
+  <div class="alertas" id="alertas" role="alert" aria-live="assertive" hidden>
+    <div class="alertas-icono" aria-hidden="true">⚠️</div>
+    <div class="alertas-cuerpo">
+      <p class="alertas-titulo">Alertas meteorológicas activas</p>
+      <ul class="alertas-lista" id="alertasLista"></ul>
+    </div>
+    <button type="button" class="alertas-cerrar" id="alertasCerrar" aria-label="Ocultar alertas">×</button>
+  </div>
+
   <main id="dashboard" class="loading" aria-label="Mediciones de la estación">
     <div class="toolbar">
       <p class="pista-panel">Tocá una tarjeta para ver la evolución de esa variable.</p>
