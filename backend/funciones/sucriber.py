@@ -1,9 +1,22 @@
 import json
+import sys
+from pathlib import Path
+
 import paho.mqtt.client as mqtt
 
-# Configuración del Broker
-BROKER_IP = "127.0.0.1"  # Al ejecutarse en la misma PC que Mosquitto
-PORT = 1883
+# credentials.py vive en backend/, un nivel arriba de este archivo.
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+try:
+    import credentials as _cred
+except ModuleNotFoundError:
+    _cred = None
+
+# Configuración del Broker (local o nube, según credentials.py)
+BROKER_IP = getattr(_cred, "MQTT_HOST", "127.0.0.1")
+PORT = getattr(_cred, "MQTT_PORT", 1883)
+TLS = getattr(_cred, "MQTT_TLS", False)
+MQTT_USER = getattr(_cred, "MQTT_USER", None)
+MQTT_PASS = getattr(_cred, "MQTT_PASS", None)
 TOPIC = "estacion/telemetria" # Debe coincidir con MQTT_TOPIC de main.py y del ESP32
 
 # Callback cuando el cliente se conecta al broker
@@ -47,6 +60,11 @@ def on_message(client, userdata, msg):
 client = mqtt.Client(mqtt.CallbackAPIVersion.VERSION2)
 client.on_connect = on_connect
 client.on_message = on_message
+
+if MQTT_USER and MQTT_PASS:
+    client.username_pw_set(MQTT_USER, MQTT_PASS)
+if TLS:
+    client.tls_set()
 
 # Conectar e iniciar bucle continuo de lectura
 try:

@@ -18,6 +18,8 @@ logs/
 # --- Credenciales (firmware y backend) ---
 credentials.h
 credentials.py
+ca_cert.h
+wifi_redes.h
 
 # --- Datasets: viven en el repo estacion_meteorologica_datos ---
 *.csv

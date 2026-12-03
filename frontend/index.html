@@ -10,6 +10,18 @@
   <link rel="icon" type="image/svg+xml" href="/frontend/assets/cloud-sun.svg">
 </head>
 <body>
+  <div class="selector-tema" id="selectorTema" role="group" aria-label="Tema de color">
+    <button type="button" class="opcion-tema" id="temaClaro" data-tema="light" aria-pressed="false">
+      <span class="icono-tema" aria-hidden="true">☀️</span>
+      <span class="etiqueta-tema">Claro</span>
+    </button>
+    <button type="button" class="opcion-tema" id="temaOscuro" data-tema="dark" aria-pressed="false">
+      <span class="icono-tema" aria-hidden="true">🌙</span>
+      <span class="etiqueta-tema">Oscuro</span>
+    </button>
+    <span class="deslizador-tema" aria-hidden="true"></span>
+  </div>
+
   <header>
     <div class="header-inner">
       <h1>Estación Meteorológica</h1>
@@ -20,12 +32,45 @@
     </div>
   </header>
 
-  <main id="dashboard" class="loading" aria-label="Mediciones de la estación"></main>
+  <main id="dashboard" class="loading" aria-label="Mediciones de la estación">
+    <div class="toolbar">
+      <p class="pista-panel">Tocá una tarjeta para ver la evolución de esa variable.</p>
+    </div>
+
+    <div id="tarjetas"></div>
+
+    <section class="detalle" id="detalle" hidden>
+      <div class="detalle-cabecera">
+        <div>
+          <h2 id="detalleTitulo"></h2>
+          <p class="subtitulo" id="detalleAyuda"></p>
+        </div>
+        <span class="chip" id="detalleChip"></span>
+      </div>
+
+      <div class="estadisticas" id="estadisticas"></div>
+      <div class="grafico" id="grafico"></div>
+      <p class="nota" id="notaDetalle"></p>
+
+      <h3>Últimas 10 mediciones</h3>
+      <div class="tabla-scroll">
+        <table>
+          <thead>
+            <tr>
+              <th>#</th>
+              <th>Fecha y hora (UTC)</th>
+              <th>Valor</th>
+              <th>Procedencia</th>
+            </tr>
+          </thead>
+          <tbody id="tablaDatos"></tbody>
+        </table>
+      </div>
+    </section>
+  </main>
 
   <footer>
     Última medición: <span id="last-update">Sin datos</span>
   </footer>
-
-  
 </body>
 </html>

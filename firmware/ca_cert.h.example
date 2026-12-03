@@ -1,0 +1,15 @@
+// ca_cert.h.example — PLANTILLA SIN CERTIFICADOS REALES
+//
+// Solo necesario si el broker MQTT usa TLS con CA propia o
+// auto-firmada. Copiar como ca_cert.h en esta carpeta y pegar el
+// certificado PEM de la CA. ca_cert.h está en .gitignore.
+//
+// Si el broker usa un certificado público (p. ej. Let's Encrypt),
+// NO hace falta este archivo: el firmware usa las CA del sistema
+// o, en su defecto, setInsecure() con un aviso por serie.
+//
+// Ejemplo (REEMPLAZAR por el PEM real):
+// #define MQTT_ROOT_CA \
+//   "-----BEGIN CERTIFICATE-----\n" \
+//   "MIID...\n" \
+//   "-----END CERTIFICATE-----\n"
