@@ -4,7 +4,7 @@ import math
 import threading
 import time
 from contextlib import asynccontextmanager
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 
 import paho.mqtt.client as mqtt
 from fastapi import (
@@ -22,6 +22,7 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
 from funciones.database import (
+    ZONA_LOCAL,
     init_db,
     insertar_medicion,
     insertar_referencia,
@@ -195,6 +196,15 @@ latest_data = {
 
     # Agregados diarios / última hora (tarea_agregados).
     **{clave: None for clave in CLAVES_AGREGADOS},
+
+    # Grupo "Día" (Open-Meteo) y "Conexión".
+    "dia": None,
+    "noche": None,
+    "lunar": None,
+    "h_solar": None,
+    "med-solar": None,
+    "servidor": None,
+    "calidad": None,
 }
 
 
@@ -220,6 +230,8 @@ referencia_actual = {
     "raf_viento": None,
     "viento_direccion": None,
     "lluvia_mm_h": None,
+    "salida_sol": None,
+    "puesta_sol": None,
     "fuente": None,
 }
 
@@ -651,6 +663,112 @@ def construir_datos(
 
 
 # ============================================================
+# CAMPOS DERIVADOS LOCALES (DÍA / CONEXIÓN)
+# ============================================================
+
+_inicio_backend = time.monotonic()
+
+
+def calidad_wifi(rssi):
+    # Etiqueta legible de calidad Wi-Fi a partir del RSSI (dBm).
+    if rssi is None:
+        return None
+    try:
+        rssi = int(rssi)
+    except (TypeError, ValueError):
+        return None
+    if rssi >= -50:
+        return "Excelente"
+    if rssi >= -60:
+        return "Buena"
+    if rssi >= -70:
+        return "Regular"
+    if rssi >= -80:
+        return "Débil"
+    return "Muy débil"
+
+
+def uptime_servidor_min():
+    # Minutos desde que inició el proceso backend.
+    return max(0, int((time.monotonic() - _inicio_backend) / 60))
+
+
+def _fase_lunar_nombre(fecha):
+    # Nombre de fase lunar en español (aproximación astronómica simple).
+    # Referencia: luna nueva 2000-01-06 18:14 UTC (ciclo sinódico 29.530588853 días).
+    ref = datetime(2000, 1, 6, 18, 14, tzinfo=timezone.utc)
+    dt = fecha if fecha.tzinfo else fecha.replace(tzinfo=timezone.utc)
+    dias = (dt - ref).total_seconds() / 86400.0
+    ciclo = 29.530588853
+    edad = dias % ciclo
+    if edad < 0:
+        edad += ciclo
+    frac = edad / ciclo
+    if frac < 0.0625 or frac >= 0.9375:
+        return "Luna nueva"
+    if frac < 0.1875:
+        return "Creciente"
+    if frac < 0.3125:
+        return "Cuarto creciente"
+    if frac < 0.4375:
+        return "Gibosa creciente"
+    if frac < 0.5625:
+        return "Luna llena"
+    if frac < 0.6875:
+        return "Gibosa menguante"
+    if frac < 0.8125:
+        return "Cuarto menguante"
+    return "Menguante"
+
+
+def _ecuacion_tiempo_minutos(dia_anio):
+    # Ecuación del tiempo (minutos), aproximación suficiente para display.
+    b = 2 * math.pi * (dia_anio - 81) / 364.0
+    return 9.87 * math.sin(2 * b) - 7.53 * math.cos(b) - 1.5 * math.sin(b)
+
+
+def _mediodia_solar_local(fecha_local, longitud):
+    # Hora local aproximada del mediodía solar.
+    # Argentina usa UTC-3 fijo todo el año.
+    tz_offset_h = -3.0
+    meridiano_estandar = 15.0 * tz_offset_h
+    correccion_min = 4.0 * (longitud - meridiano_estandar) + _ecuacion_tiempo_minutos(fecha_local.timetuple().tm_yday)
+    mediodia = fecha_local.replace(hour=12, minute=0, second=0, microsecond=0)
+    return mediodia - timedelta(minutes=correccion_min)
+
+
+def campos_dia_para_estado(ahora_utc=None):
+    # Campos del grupo "Día" y "Conexión" (no dependen de la medición MQTT).
+    ahora_utc = ahora_utc or datetime.now(timezone.utc)
+    ahora_local = ahora_utc.astimezone(ZONA_LOCAL)
+    mediodia = _mediodia_solar_local(ahora_local, LONGITUD_ESTACION)
+    # Hora solar aproximada: hora local + corrección (mediodía solar -> 12:00).
+    correccion = mediodia - ahora_local.replace(hour=12, minute=0, second=0, microsecond=0)
+    hora_solar = ahora_local + correccion
+
+    def _fmt_hora_local_iso(iso_utc):
+        if not iso_utc:
+            return None
+        try:
+            dt = datetime.fromisoformat(iso_utc)
+            if dt.tzinfo is None:
+                dt = dt.replace(tzinfo=timezone.utc)
+            return dt.astimezone(ZONA_LOCAL).strftime("%H:%M")
+        except (TypeError, ValueError):
+            return None
+
+    return {
+        "dia": _fmt_hora_local_iso(referencia_actual.get("salida_sol")),
+        "noche": _fmt_hora_local_iso(referencia_actual.get("puesta_sol")),
+        "lunar": _fase_lunar_nombre(ahora_utc),
+        "h_solar": hora_solar.strftime("%H:%M"),
+        "med-solar": mediodia.strftime("%H:%M"),
+        "servidor": uptime_servidor_min(),
+        "calidad": calidad_wifi(latest_data.get("rssi")),
+    }
+
+
+# ============================================================
 # REFERENCIA REGIONAL Y FALLBACK
 # ============================================================
 
@@ -669,6 +787,8 @@ def actualizar_referencia(datos: dict) -> None:
             "raf_viento": datos.get("rafagas_kmh"),
             "viento_direccion": datos.get("viento_dir"),
             "lluvia_mm_h": datos.get("lluvia_mm_h"),
+            "salida_sol": datos.get("salida_sol"),
+            "puesta_sol": datos.get("puesta_sol"),
             "fuente": "open-meteo (modelo)",
         }
     )
@@ -687,6 +807,7 @@ def campos_referencia_para_estado() -> dict:
         # Alias con el nombre de columna de SQLite.
         "viento_velocidad": referencia_actual["vel_viento"],
         "viento_rafaga": referencia_actual["raf_viento"],
+        **campos_dia_para_estado(),
     }
 
 
@@ -711,6 +832,8 @@ def construir_fallback() -> dict | None:
     )
     datos.update(campos_referencia_para_estado())
     datos.update(agregados_actuales)
+    # Sin telemetría local no hay RSSI en vivo: no heredar una calidad vieja.
+    datos["calidad"] = None
     datos["fuente_sensores"] = "open-meteo (fallback)"
     datos["alertas"] = evaluar_alertas(
         temperatura=datos["t_dht"],
@@ -943,6 +1066,8 @@ def on_message(client, userdata, msg):
         # Los agregados no se recalculan en cada MQTT: se conservan
         # hasta que los actualice tarea_agregados().
         latest_data.update(agregados_actuales)
+        # "calidad" depende del RSSI recién recibido.
+        latest_data.update(campos_dia_para_estado())
 
         print(
             "[DATOS PROCESADOS]"
@@ -1390,6 +1515,8 @@ async def tarea_agregados():
             agregados_actuales.clear()
             agregados_actuales.update(nuevos)
             latest_data.update(agregados_actuales)
+            # Hora solar, fase lunar y uptime cambian aunque no llegue MQTT.
+            latest_data.update(campos_dia_para_estado())
 
             # El cambio no viene de MQTT: hay que notificar a los clientes.
             try:

@@ -79,11 +79,11 @@ const TARJETAS = [
 
     { clave: "t_chip",            titulo: "Temperatura del chip ESP32", unidad: " °C", decimales: 1, color: "var(--brand-8)", grupo: "ESP32", ayuda: "Sensor interno del ESP32 (temperatureRead). Es orientativo (±5 °C) y sube con el Wi-Fi: no mide la temperatura ambiente." },
 
-    { clave: "dia",                titulo: "Salida del sol",        unidad: "",  decimales: 0, color:"var(--brand-4)",         grupo: "Dia",     ayuda: "Horario de la salida del sol"},
-    { clave: "noche",              titulo: "Puesta del sol",        unidad: "",  decimales: 0, color:"var(--brand-4)",         grupo: "Dia",     ayuda: "Horario de la puesta del sol"},
-    { clave: "lunar",              titulo: "Fase Lunar",            unidad: "",  decimales: 0, color:"var(--brand-4)",         grupo: "Dia",     ayuda: "Fase lunar activa"},
-    { clave: "h_solar",            titulo: "Hora solar",            unidad: "",  decimales: 0, color:"var(--brand-4)",         grupo: "Dia",     ayuda: "Hora solar actual"},
-    { clave: "med-solar",          titulo: "Mediodia solar",        unidad: "",  decimales: 0, color:"var(--brand-4)",         grupo: "Dia",     ayuda: "Hora del mediodia solar"},
+    { clave: "dia",                titulo: "Salida del sol",        unidad: "",  decimales: 0, color:"var(--brand-4)",         grupo: "Día",     ayuda: "Open-Meteo: salida del sol en hora local"},
+    { clave: "noche",              titulo: "Puesta del sol",        unidad: "",  decimales: 0, color:"var(--brand-4)",         grupo: "Día",     ayuda: "Open-Meteo: puesta del sol en hora local"},
+    { clave: "lunar",              titulo: "Fase Lunar",            unidad: "",  decimales: 0, color:"var(--brand-4)",         grupo: "Día",     ayuda: "Fase lunar calculada localmente"},
+    { clave: "h_solar",            titulo: "Hora solar",            unidad: "",  decimales: 0, color:"var(--brand-4)",         grupo: "Día",     ayuda: "Hora solar local calculada"},
+    { clave: "med-solar",          titulo: "Mediodía solar",        unidad: "",  decimales: 0, color:"var(--brand-4)",         grupo: "Día",     ayuda: "Mediodía solar local calculado"},
 
     { clave: "prom_temp",          titulo: "Promedio ultimo minuto temperatura",      unidad: "°C",  decimales: 2, color:"var(--brand-7)", grupo: "Temperatura",     ayuda: "Promedio del último minuto (desde la base de datos)"},
     { clave: "prom_hum",           titulo: "Promedio ultimo minuto humedad",           unidad: "%",   decimales: 2,  color:"var(--down)",   grupo: "Humedad",         ayuda: "Promedio del último minuto (desde la base de datos)"},
@@ -253,7 +253,12 @@ function formatear(valor, decimales) {
 }
 
 function formatearFecha(valor) {
-    const fecha = new Date(valor);
+    // El backend envía el timestamp de fallback en segundos epoch; los ISO
+    // del ESP32 y de SQLite llegan como texto y se parsean directamente.
+    const fecha =
+        typeof valor === "number" && valor < 1e12
+            ? new Date(valor * 1000)
+            : new Date(valor);
     if (Number.isNaN(fecha.getTime())) return String(valor);
 
     return fecha.toLocaleString("es-AR", {
@@ -467,9 +472,17 @@ function actualizarDashboard(datos) {
 
         const valor = datos[def.clave];
         actualizarValor(el, valor);
-        actualizarTendencia(el, valor);
-        actualizarSparkline(el, valor);
-        actualizarRango(el, valoresSerie(def.clave));
+
+        if (esNumero(valor)) {
+            actualizarTendencia(el, valor);
+            actualizarSparkline(el, valor);
+            actualizarRango(el, valoresSerie(def.clave));
+        } else {
+            el.trend.textContent = "";
+            el.trend.className = "trend";
+            el.polyline.setAttribute("points", "");
+            el.rango.textContent = "";
+        }
     });
 
     // Quitar el esqueleto de carga al primer dato real
@@ -538,8 +551,21 @@ if (alertasCerrar) {
 }
 
 function actualizarValor(el, valor) {
-    if (!esNumero(valor)) {
+    if (valor === null || valor === undefined || valor === "") {
         el.val.textContent = "--";
+        return;
+    }
+
+    // Salida/puesta del sol, fase lunar y calidad Wi-Fi llegan como texto.
+    if (!esNumero(valor)) {
+        const texto = String(valor);
+        if (el.val.textContent !== texto) {
+            el.val.textContent = texto;
+            el.val.classList.remove("flash");
+            void el.val.offsetWidth;
+            el.val.classList.add("flash");
+            setTimeout(() => el.val.classList.remove("flash"), duracion(800));
+        }
         return;
     }
 
@@ -694,14 +720,20 @@ function dibujarDetalle(def, silencioso) {
 
     const serie = valoresSerie(def.clave);
     const valor = valorActual(def, serie);
+    const valorCrudo = ultimoDatos[def.clave];
+    const esEtiqueta =
+        valorCrudo !== null &&
+        valorCrudo !== undefined &&
+        valorCrudo !== "" &&
+        !esNumero(valorCrudo);
     const minimo = serie.length ? Math.min(...serie) : valor;
     const maximo = serie.length ? Math.max(...serie) : valor;
 
     const datos = [
-        ["Último", valor === null ? "--" : `${formatear(valor, def.decimales)}${def.unidad}`],
-        ["Mínimo", minimo === null ? "--" : `${formatear(minimo, def.decimales)}${def.unidad}`],
-        ["Máximo", maximo === null ? "--" : `${formatear(maximo, def.decimales)}${def.unidad}`],
-        ["Muestras", String(serie.length)],
+        ["Último", esEtiqueta ? String(valorCrudo) : (valor === null ? "--" : `${formatear(valor, def.decimales)}${def.unidad}`)],
+        ["Mínimo", esEtiqueta || minimo === null ? "--" : `${formatear(minimo, def.decimales)}${def.unidad}`],
+        ["Máximo", esEtiqueta || maximo === null ? "--" : `${formatear(maximo, def.decimales)}${def.unidad}`],
+        ["Muestras", esEtiqueta ? "--" : String(serie.length)],
     ];
 
     estadisticasDiv.replaceChildren();
@@ -720,7 +752,17 @@ function dibujarDetalle(def, silencioso) {
     dibujarTabla(def);
 
     let notas;
-    if (!serie.length && valor === null) {
+    if (esEtiqueta) {
+        notas = [
+            "Este campo es una hora o etiqueta calculada: no tiene serie numérica ni gráfico de tendencia.",
+        ];
+        if (def.grupo === "Día") {
+            notas.push("Salida y puesta del sol provienen del modelo Open-Meteo; la hora solar y la fase lunar se calculan localmente.");
+        }
+        if (def.clave === "calidad") {
+            notas.push("Se deriva del RSSI de la estación; durante el fallback de Open-Meteo no hay RSSI local.");
+        }
+    } else if (!serie.length && valor === null) {
         notas = [
             "El backend aún no expone este valor; la tarjeta quedará en «--» hasta que esté disponible.",
         ];

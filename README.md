@@ -136,7 +136,7 @@ Las demás constantes están al inicio de `backend/main.py`:
 | `ALTURA_M` | `90.0` | Altura de referencia para derivadas. |
 | `LATITUD_ESTACION` / `LONGITUD_ESTACION` | `-31.2262` / `-61.4903` | Punto de interpolación de Open-Meteo (Rafaela, Santa Fe). |
 | `INTERVALO_REFERENCIA_S` | `900` | Consulta al modelo. |
-| `INTERVALO_AGREGADOS_S` | `60` | Recálculo de agregados diarios. |
+| `INTERVALO_AGREGADOS_S` | `15` | Recálculo de agregados diarios. |
 | `FALLBACK_SENSOR_S` | `60.0` | Tiempo sin telemetría válida antes de usar el modelo. |
 | `FALLBACK_CHEQUEO_S` | `10.0` | Frecuencia con que se chequea el silencio MQTT. |
 | `FALLBACK_INTERVALO_S` | `60.0` | Cadencia de publicación del fallback en la base y el WebSocket. |
@@ -206,7 +206,7 @@ banner se oculta por completo.
 
 ## Agregados diarios
 
-`tarea_agregados()` recalcula cada 60 s, sobre el día local (UTC-3):
+`tarea_agregados()` recalcula cada 15 s, sobre el día local (UTC-3):
 
 | Campo | Origen |
 |---|---|
@@ -223,10 +223,30 @@ para que no desaparezcan del dashboard.
 `latest_data` contiene telemetría, derivadas (`altitud`, `punto_rocio`,
 `sensacion_termica`, `humedad_absoluta`, `vpd`, `bulbo_humedo`, `base_nubes`,
 `presion_mar`, `densidad_aire`), `t_chip` (sensor interno del ESP32),
-viento/lluvia del modelo, agregados, `alertas` y los campos de procedencia.
+viento/lluvia del modelo, agregados, `alertas`, los campos del grupo
+**Día/Conexión** y los campos de procedencia.
 
 La altura barométrica es una **estimación** con presión de referencia fija,
 no una medición: no debe interpretarse como altura real.
+
+## Grupo «Día» y «Conexión»
+
+Estos campos se calculan en el backend y se incluyen en `/api/v1/actual` y en
+cada mensaje de `/ws/clima`. No se persisten en SQLite: son estado derivado.
+
+| Campo | Origen | Cálculo |
+|---|---|---|
+| `dia` | Open-Meteo (modelo) | `daily.sunrise` convertido a hora local (`America/Argentina/Buenos_Aires`). |
+| `noche` | Open-Meteo (modelo) | `daily.sunset` convertido a hora local. |
+| `lunar` | Cálculo local | Fase aproximada con el ciclo sinódico (29,530588853 días). |
+| `h_solar` | Cálculo local | Hora solar aproximada según longitud de la estación y ecuación del tiempo. |
+| `med-solar` | Cálculo local | Mediodía solar local aproximado. |
+| `servidor` | Backend | Minutos de uptime del proceso (desde su último arranque). |
+| `calidad` | Estación | Etiqueta derivada del RSSI (`Excelente`, `Buena`, `Regular`, `Débil`, `Muy débil`); en fallback queda vacía porque no hay RSSI local. |
+
+La salida y la puesta del sol son **modelo**, no una medición instrumental.
+`h_solar` y `med-solar` son cálculos astronómicos locales y no deben
+interpretarse como una medición de irradiancia.
 
 ## API HTTP y WebSocket
 

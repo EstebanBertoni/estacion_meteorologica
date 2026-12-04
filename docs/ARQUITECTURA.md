@@ -239,6 +239,29 @@ que una condición sostenida no dispare la alarma en cada mensaje.
 | `presion_mar` | Presión local reducida usando `ALTURA_M = 90.0`. | Derivada, no medición. |
 | `humedad_absoluta`, `vpd`, `bulbo_humedo`, `base_nubes`, `densidad_aire` | Fórmulas sobre T/HR/presión. | Se envían al dashboard; no todas tienen columna en SQLite. |
 
+### Grupo «Día» y «Conexión»
+
+`campos_dia_para_estado()` completa estos campos en `latest_data` y en
+`campos_referencia_para_estado()`, por lo que llegan al dashboard por
+`/api/v1/actual` y `/ws/clima`. Son estado derivado: no tienen columnas en
+SQLite.
+
+| Campo | Origen | Cálculo |
+|---|---|---|
+| `dia` | Open-Meteo (`daily.sunrise`) | Se convierte de ISO UTC a hora local de la estación. |
+| `noche` | Open-Meteo (`daily.sunset`) | Se convierte de ISO UTC a hora local de la estación. |
+| `lunar` | Cálculo local | Fase lunar aproximada con ciclo sinódico de 29,530588853 días. |
+| `h_solar` | Cálculo local | Hora solar aproximada con longitud de la estación y ecuación del tiempo. |
+| `med-solar` | Cálculo local | Mediodía solar local aproximado. |
+| `servidor` | Backend | Minutos de uptime del proceso (`time.monotonic()` desde el arranque). |
+| `calidad` | Estación | Etiqueta de RSSI: `Excelente` (≥ −50 dBm), `Buena` (≥ −60), `Regular` (≥ −70), `Débil` (≥ −80), `Muy débil` (< −80). En fallback se deja vacía porque no hay RSSI local. |
+
+`obtener_openmeteo()` solicita `daily=sunrise,sunset` y elige la entrada cuyo
+día local (UTC-3) coincide con el día actual; así el dashboard no muestra la
+salida del sol del día siguiente. La salida y la puesta del sol son **modelo**,
+no medición instrumental. `h_solar` y `med-solar` son cálculos astronómicos
+locales, no irradiancia medida.
+
 ## 8. Modelo de datos persistido
 
 ```mermaid

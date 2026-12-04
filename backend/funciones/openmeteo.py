@@ -1,7 +1,7 @@
 import requests
 from datetime import datetime, timezone
 
-from funciones.database import rango_dia_local_utc
+from funciones.database import ZONA_LOCAL, rango_dia_local_utc
 
 URL_BASE = "https://api.open-meteo.com/v1/forecast"
 
@@ -50,6 +50,9 @@ def obtener_openmeteo(latitud: float, longitud: float, timeout: int = 10) -> dic
         # Probabilidad horaria: se usa para el máximo diario mostrado
         # en el dashboard. Es modelo, no medición local.
         "hourly": "precipitation_probability",
+        # Salida/puesta del sol (grupo "Día" del dashboard). Vienen en UTC
+        # por la disciplina del proyecto y se convierten a hora local al normalizar.
+        "daily": "sunrise,sunset",
         "forecast_days": 2,
         "wind_speed_unit": "kmh",
         # Disciplina UTC: la hora del modelo llega como ISO en UTC y la
@@ -108,6 +111,40 @@ def obtener_openmeteo(latitud: float, longitud: float, timeout: int = 10) -> dic
         if inicio_dia <= hora_utc < fin_dia:
             prob_lluvia = prob if prob_lluvia is None else max(prob_lluvia, prob)
 
+    # Salida/puesta del sol (ISO UTC). El bloque daily viene en UTC: se elige
+    # la entrada cuyo día local (UTC-3) coincide con el día local actual.
+    bloque_diario = datos.get("daily") or {}
+    amaneceres = bloque_diario.get("sunrise") or []
+    atardeceres = bloque_diario.get("sunset") or []
+    hoy_local = datetime.now(timezone.utc).astimezone(ZONA_LOCAL).date()
+
+    def _elegir_dia_local(valores):
+        if not valores:
+            return None
+        for indice, valor in enumerate(valores):
+            try:
+                dt = datetime.fromisoformat(valor)
+                if dt.tzinfo is None:
+                    dt = dt.replace(tzinfo=timezone.utc)
+                if dt.astimezone(ZONA_LOCAL).date() == hoy_local:
+                    return valores[indice]
+            except (TypeError, ValueError):
+                continue
+        return valores[0]
+
+    salida_sol = _elegir_dia_local(amaneceres)
+    puesta_sol = _elegir_dia_local(atardeceres)
+    # Normalizar a ISO UTC explícito (Open-Meteo devuelve sin offset con timezone=UTC).
+    def _iso_utc(valor):
+        if not valor:
+            return None
+        try:
+            return datetime.fromisoformat(valor).replace(tzinfo=timezone.utc).isoformat(timespec="seconds")
+        except (TypeError, ValueError):
+            return valor
+    salida_sol = _iso_utc(salida_sol)
+    puesta_sol = _iso_utc(puesta_sol)
+
     return {
         "fecha_observacion": fecha_observacion,
         "fuente": "open-meteo",
@@ -124,4 +161,7 @@ def obtener_openmeteo(latitud: float, longitud: float, timeout: int = 10) -> dic
         # no lectura de un pluviómetro local.
         "lluvia_mm_h": actual.get("precipitation"),
         "prob_lluvia": prob_lluvia,
+        # Salida/puesta del sol en ISO UTC (se formatea a hora local en main).
+        "salida_sol": salida_sol,
+        "puesta_sol": puesta_sol,
     }
