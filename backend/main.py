@@ -7,15 +7,25 @@ from contextlib import asynccontextmanager
 from datetime import datetime, timezone
 
 import paho.mqtt.client as mqtt
-from fastapi import FastAPI, WebSocket, WebSocketDisconnect
+from fastapi import (
+    Depends,
+    FastAPI,
+    HTTPException,
+    Request,
+    Response,
+    WebSocket,
+    WebSocketDisconnect,
+)
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
+from pydantic import BaseModel, Field
 
 from funciones.database import (
     init_db,
     insertar_medicion,
     insertar_referencia,
+    listar_respaldos,
     obtener_historial,
     obtener_ultima_referencia,
     respaldar_base_datos,
@@ -24,6 +34,29 @@ from funciones.openmeteo import obtener_openmeteo
 from funciones.consultar_datos import CLAVES_AGREGADOS, consultar_datos
 
 from funciones.alerta import activar_sonido, evaluar_alertas
+from funciones.auth import (
+    ADMIN_ROL,
+    COOKIE_NOMBRE,
+    aplicar_cookie,
+    auth_configurada,
+    bloqueo_restante,
+    borrar_cookie,
+    cerrar_sesion,
+    crear_sesion,
+    credenciales_validas,
+    ip_cliente,
+    limpiar_fallos,
+    listar_auditoria,
+    obtener_sesion,
+    registrar_auditoria,
+    registrar_fallo,
+    requiere_admin,
+    sesion_publica_desde_request,
+)
+from funciones.sistema import (
+    invalidar_cache as invalidar_cache_sistema,
+    obtener_metricas_sistema,
+)
 
 # Configuración MQTT: vive en credentials.py (gitignoreado).
 # El broker puede ser local o remoto (nube); la estación y el backend
@@ -50,6 +83,14 @@ MQTT_CA_CERTS = getattr(_cred, "MQTT_CA_CERTS", None)
 # Solo para pruebas con certificados auto-firmados SIN CA cargada.
 MQTT_TLS_INSECURE = getattr(_cred, "MQTT_TLS_INSECURE", False)
 
+# Orígenes permitidos para CORS. El dashboard se sirve desde el mismo
+# backend, así que no necesita CORS; se dejan solo los locales por si se
+# prueba el frontend por separado. Para la LAN alcanza con el mismo origen.
+CORS_ORIGENES = list(getattr(_cred, "CORS_ORIGENES", [
+    "http://localhost:8000",
+    "http://127.0.0.1:8000",
+]))
+
 
 # ============================================================
 # CONFIGURACIÓN
@@ -71,6 +112,9 @@ INTERVALO_REFERENCIA_S = 900
 # Frecuencia con la que se recalculan los agregados diarios y se
 # empujan al dashboard (mínimos, máximos, promedios y lluvia del modelo).
 INTERVALO_AGREGADOS_S = 15
+
+# Cadencia del snapshot de recursos del sistema enviado por /ws/sistema.
+INTERVALO_SISTEMA_S = 3.0
 
 # Cada ventana de 1 minuto se cierra y se escribe en SQLite con esta
 # cadencia de chequeo (el minuto natural se cierra solo, sin esperar
@@ -114,6 +158,9 @@ latest_data = {
     "t_bmp": None,
     "presion": None,
     "rssi": None,
+    # Temperatura interna del chip ESP32 (temperatureRead()). Es
+    # orientativa y NO mide la temperatura ambiente.
+    "t_chip": None,
 
     "altitud": None,
     "punto_rocio": None,
@@ -464,6 +511,7 @@ def construir_datos(
     rssi,
     ts_adquisicion=None,
     lux=None,
+    t_chip=None,
 ):
     """
     Construye el objeto final que utilizará
@@ -482,6 +530,11 @@ def construir_datos(
         # Iluminancia del BH1750 (Nano → ESP32 → MQTT). None si el sensor
         # falló o si el dato viene del fallback (Open-Meteo no da lux).
         "lux": lux,
+
+        # Temperatura interna del chip ESP32 (sensor del propio SoC).
+        # Orientativa (±5 °C): sube con el Wi-Fi y no es temperatura
+        # ambiente. El fallback de Open-Meteo no la inventa: queda None.
+        "t_chip": t_chip,
 
         # La altitud de la estación es una constante geográfica, no una
         # medición: la altitud derivada de la presión solo refleja el
@@ -803,6 +856,10 @@ def on_message(client, userdata, msg):
         # BH1750: rango físico del sensor en modo alta resolución.
         lux = a_float_validado(data.get("lux"), 0.0, 65535.0)
 
+        # Sensor interno del ESP32 (temperatureRead()). El rango físico
+        # del SoC es amplio; fuera de eso se considera lectura corrupta.
+        t_chip = a_float_validado(data.get("t_chip"), -40.0, 125.0)
+
         # ----------------------------------------------------
         # Timestamp de adquisición (epoch UTC desde el ESP32).
         # Se acepta solo si es razonablemente reciente
@@ -828,6 +885,7 @@ def on_message(client, userdata, msg):
             rssi=rssi,
             ts_adquisicion=ts_adquisicion,
             lux=lux,
+            t_chip=t_chip,
         )
 
         # ----------------------------------------------------
@@ -850,7 +908,7 @@ def on_message(client, userdata, msg):
         # Solo cuenta como respuesta de la estación si al menos un
         # sensor entregó un valor. Un payload con todo null no reinicia
         # el temporizador del fallback.
-        if any(v is not None for v in (t_dht, humedad, t_bmp, presion, lux)):
+        if any(v is not None for v in (t_dht, humedad, t_bmp, presion, lux, t_chip)):
             ultimo_mqtt_ms = time.monotonic()
 
         # ----------------------------------------------------
@@ -892,6 +950,7 @@ def on_message(client, userdata, msg):
             f" Hum={humedad} %"
             f" Presión={presion} hPa"
             f" Lux={lux}"
+            f" Chip={t_chip} °C"
         )
 
         # ----------------------------------------------------
@@ -1063,6 +1122,7 @@ def construir_fila_promediada(minuto, fuente, muestras):
         rssi=int(round(rssi)) if rssi is not None else None,
         ts_adquisicion=minuto,
         lux=_promedio([m.get("lux") for m in muestras]),
+        t_chip=_promedio([m.get("t_chip") for m in muestras]),
     )
 
     # Viento y lluvia son salida del MODELO: se toma el último estado
@@ -1498,10 +1558,10 @@ app.mount(
 
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["*"],
+    allow_origins=CORS_ORIGENES,
     allow_credentials=True,
-    allow_methods=["*"],
-    allow_headers=["*"],
+    allow_methods=["GET", "POST"],
+    allow_headers=["Content-Type"],
 )
 
 
@@ -1523,6 +1583,176 @@ async def health():
         "usando_fallback": usando_fallback,
         "respaldo": {**ultimo_respaldo},
     }
+
+
+# ============================================================
+# AUTENTICACIÓN
+# ============================================================
+
+class LoginEntrada(BaseModel):
+    usuario: str = Field(..., min_length=1, max_length=64)
+    password: str = Field(..., min_length=1, max_length=256)
+
+
+@app.get("/api/v1/auth/sesion")
+async def auth_sesion(request: Request):
+    """Estado público de la sesión actual (no expone datos sensibles)."""
+    sesion = sesion_publica_desde_request(request)
+    if sesion is None:
+        return {
+            "autenticado": False,
+            "configurada": auth_configurada(),
+        }
+    return {
+        "autenticado": True,
+        "configurada": True,
+        **sesion,
+    }
+
+
+@app.post("/api/v1/auth/login")
+async def auth_login(
+    payload: LoginEntrada,
+    request: Request,
+    response: Response,
+):
+    """Valida credenciales y crea la cookie de sesión HttpOnly."""
+    ip = ip_cliente(request)
+    usuario = payload.usuario.strip()
+    restante = bloqueo_restante(ip, usuario)
+
+    if restante > 0:
+        registrar_auditoria(
+            "login_bloqueado",
+            usuario=usuario,
+            ip=ip,
+            detalle=f"reintentar en {restante} s",
+            exito=False,
+        )
+        raise HTTPException(
+            status_code=429,
+            detail=(
+                "Demasiados intentos fallidos. "
+                f"Reintentá en {restante} segundos."
+            ),
+            headers={"Retry-After": str(restante)},
+        )
+
+    if not auth_configurada():
+        raise HTTPException(
+            status_code=503,
+            detail=(
+                "El acceso de administrador no está configurado. "
+                "Cargá ADMIN_USUARIO y ADMIN_PASSWORD_HASH en "
+                "backend/credentials.py."
+            ),
+        )
+
+    if not credenciales_validas(usuario, payload.password):
+        registrar_fallo(ip, usuario)
+        registrar_auditoria(
+            "login_fallido",
+            usuario=usuario,
+            ip=ip,
+            exito=False,
+        )
+        raise HTTPException(
+            status_code=401,
+            detail="Usuario o contraseña incorrectos.",
+        )
+
+    limpiar_fallos(ip, usuario)
+    token, sesion = crear_sesion(
+        usuario=usuario,
+        rol=ADMIN_ROL,
+        ip=ip,
+        agente=request.headers.get("user-agent"),
+    )
+    aplicar_cookie(response, token)
+    registrar_auditoria("login_ok", usuario=usuario, ip=ip)
+
+    return {
+        "autenticado": True,
+        "configurada": True,
+        **sesion,
+    }
+
+
+@app.post("/api/v1/auth/logout")
+async def auth_logout(request: Request, response: Response):
+    """Cierra la sesión actual y borra la cookie."""
+    ip = ip_cliente(request)
+    token = request.cookies.get(COOKIE_NOMBRE)
+    sesion = cerrar_sesion(token)
+    borrar_cookie(response)
+
+    if sesion:
+        registrar_auditoria(
+            "logout",
+            usuario=sesion.get("usuario"),
+            ip=ip,
+        )
+
+    return {"autenticado": False}
+
+
+# ============================================================
+# ADMINISTRACIÓN (requiere sesión admin)
+# ============================================================
+
+@app.get("/api/v1/admin/sistema")
+async def admin_sistema(sesion: dict = Depends(requiere_admin)):
+    """Snapshot de CPU, memoria, disco, red y estado de la base."""
+    return await asyncio.to_thread(obtener_metricas_sistema)
+
+
+@app.get("/api/v1/admin/respaldos")
+async def admin_respaldos(sesion: dict = Depends(requiere_admin)):
+    """Lista las copias de seguridad disponibles."""
+    return {
+        "respaldos": await asyncio.to_thread(listar_respaldos),
+        "retencion": RESPALDOS_A_RETENER,
+    }
+
+
+@app.post("/api/v1/admin/respaldos")
+async def admin_respaldo_manual(
+    request: Request,
+    sesion: dict = Depends(requiere_admin),
+):
+    """Fuerza una copia consistente de SQLite y verifica su integridad."""
+    ip = ip_cliente(request)
+    try:
+        resultado = await asyncio.to_thread(
+            respaldar_base_datos, RESPALDOS_A_RETENER
+        )
+        invalidar_cache_sistema()
+        registrar_auditoria(
+            "respaldo_manual",
+            usuario=sesion.get("usuario"),
+            ip=ip,
+            detalle=resultado.get("archivo"),
+        )
+        return {**resultado, "ok": True, "error": None}
+    except Exception as error:
+        registrar_auditoria(
+            "respaldo_manual",
+            usuario=sesion.get("usuario"),
+            ip=ip,
+            detalle=str(error),
+            exito=False,
+        )
+        raise HTTPException(status_code=500, detail=str(error))
+
+
+@app.get("/api/v1/admin/auditoria")
+async def admin_auditoria(
+    limite: int = 100,
+    sesion: dict = Depends(requiere_admin),
+):
+    """Eventos recientes de inicio de sesión y administración."""
+    limite = max(1, min(limite, 300))
+    return {"eventos": await asyncio.to_thread(listar_auditoria, limite)}
 
 
 @app.get("/")
@@ -1605,3 +1835,49 @@ async def websocket_endpoint(
         )
 
         manager.disconnect(websocket)
+
+
+# ============================================================
+# WEBSOCKET DE RECURSOS DEL SISTEMA (SOLO ADMIN)
+# ============================================================
+
+@app.websocket("/ws/sistema")
+async def websocket_sistema(websocket: WebSocket):
+    """Envía un snapshot de recursos cada INTERVALO_SISTEMA_S.
+
+    La autenticación se valida con la misma cookie HttpOnly del login.
+    Si no hay sesión admin, se cierra con código 1008 y no se envía nada.
+    """
+    await websocket.accept()
+
+    token = websocket.cookies.get(COOKIE_NOMBRE)
+    sesion = obtener_sesion(token)
+
+    if not sesion or sesion.get("rol") != ADMIN_ROL:
+        await websocket.close(code=1008)
+        return
+
+    ip = websocket.client.host if websocket.client else "desconocida"
+    registrar_auditoria(
+        "ws_sistema_conectado",
+        usuario=sesion.get("usuario"),
+        ip=ip,
+    )
+
+    try:
+        while True:
+            datos = await asyncio.to_thread(obtener_metricas_sistema)
+            await websocket.send_json(datos)
+            await asyncio.sleep(INTERVALO_SISTEMA_S)
+
+    except WebSocketDisconnect:
+        pass
+
+    except Exception as error:
+        print(f"[WEBSOCKET SISTEMA ERROR] {error}")
+
+    finally:
+        try:
+            await websocket.close()
+        except Exception:
+            pass

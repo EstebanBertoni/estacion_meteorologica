@@ -25,9 +25,15 @@
   <header>
     <div class="header-inner">
       <h1>Estación Meteorológica</h1>
-      <div class="status-badge" role="status" aria-live="polite">
-        <span id="dot" class="status-dot"></span>
-        <span id="status-text">Desconectado</span>
+      <div class="header-derecha">
+        <div class="acciones-sesion">
+          <span class="sesion-estado" id="sesionEstado">Invitado</span>
+          <button type="button" class="boton-sesion" id="btnSesion">Ingresar</button>
+        </div>
+        <div class="status-badge" role="status" aria-live="polite">
+          <span id="dot" class="status-dot"></span>
+          <span id="status-text">Desconectado</span>
+        </div>
       </div>
     </div>
   </header>
@@ -45,6 +51,40 @@
     <div class="toolbar">
       <p class="pista-panel">Tocá una tarjeta para ver la evolución de esa variable.</p>
     </div>
+
+    <section class="panel-admin" id="panelAdmin" aria-label="Administración del sistema" hidden>
+      <div class="panel-cabecera">
+        <div>
+          <h2>Panel del sistema</h2>
+          <p class="subtitulo" id="panelSubtitulo">Recursos del equipo que ejecuta el backend.</p>
+        </div>
+        <div class="panel-botones">
+          <button type="button" class="boton-panel" id="btnRespaldoAhora">Respaldar ahora</button>
+          <button type="button" class="boton-panel" id="btnSalir">Cerrar sesión</button>
+        </div>
+      </div>
+
+      <div class="metricas" id="metricasSistema" aria-live="polite">
+        <p class="nota">Esperando métricas del servidor…</p>
+      </div>
+
+      <div class="panel-columnas">
+        <div>
+          <h3>Respaldos SQLite</h3>
+          <ul class="lista-panel" id="listaRespaldos">
+            <li>Cargando…</li>
+          </ul>
+        </div>
+        <div>
+          <h3>Auditoría reciente</h3>
+          <ul class="lista-panel" id="listaAuditoria">
+            <li>Cargando…</li>
+          </ul>
+        </div>
+      </div>
+
+      <p class="nota" id="panelNota"></p>
+    </section>
 
     <div id="tarjetas"></div>
 
@@ -77,6 +117,31 @@
       </div>
     </section>
   </main>
+
+  <div class="modal" id="modalLogin" role="dialog" aria-modal="true" aria-labelledby="loginTitulo" hidden>
+    <div class="modal-fondo" data-cerrar-login></div>
+    <form class="modal-caja" id="formLogin" autocomplete="on">
+      <h2 id="loginTitulo">Ingresar</h2>
+      <p class="subtitulo">Acceso de administrador. La sesión dura 12 horas.</p>
+
+      <label class="campo">
+        <span>Usuario</span>
+        <input type="text" id="loginUsuario" name="usuario" autocomplete="username" maxlength="64" required>
+      </label>
+
+      <label class="campo">
+        <span>Contraseña</span>
+        <input type="password" id="loginPassword" name="password" autocomplete="current-password" maxlength="256" required>
+      </label>
+
+      <p class="login-error" id="loginError" role="alert" hidden></p>
+
+      <div class="modal-acciones">
+        <button type="button" class="boton-panel" id="btnCerrarLogin">Cancelar</button>
+        <button type="submit" class="boton-panel boton-primario" id="btnEntrar">Entrar</button>
+      </div>
+    </form>
+  </div>
 
   <footer>
     Última medición: <span id="last-update">Sin datos</span>

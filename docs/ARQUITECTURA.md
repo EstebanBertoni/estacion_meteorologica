@@ -54,7 +54,9 @@ flowchart TB
 | `backend/funciones/openmeteo.py` | Cliente del modelo; normaliza estado actual y calcula `prob_lluvia` del día. | Tarea `tarea_referencia()`. |
 | `backend/funciones/consultar_datos.py` | Agregados diarios y del último minuto guardado. | Tarea `tarea_agregados()`, vía `asyncio.to_thread`. |
 | `backend/funciones/alerta.py` | Umbrales, evaluación pura y sonido con cooldown. | Hilo MQTT y hilo de sonido. |
-| `frontend/app.js` | Conexión WebSocket, reconexión, render de tarjetas y estado de alertas. | Navegador. |
+| `backend/funciones/auth.py` | PBKDF2, sesiones en memoria, rate limiting, cookie y auditoría. | Requests HTTP y handshake de `/ws/sistema`. |
+| `backend/funciones/sistema.py` | Snapshot de CPU/RAM/disco/red/uptime, proceso y estado de SQLite con `psutil`. | `asyncio.to_thread` desde endpoints y WebSocket admin. |
+| `frontend/app.js` | Conexión WebSocket, reconexión, render de tarjetas, login y panel de administración. | Navegador. |
 | `firmware/*.ino` | Adquisición (Nano) y pasarela MQTT con buffer (ESP32). | Dispositivos. |
 
 ## 2. Secuencia de una medición
@@ -254,6 +256,7 @@ erDiagram
         REAL sensacion_termica "derivada"
         INTEGER rssi "Wi-Fi"
         REAL lux "BH1750, iluminancia en lux"
+        REAL t_chip "sensor interno del ESP32 (orientativo)"
         REAL viento_velocidad "modelo"
         REAL viento_rafaga "modelo"
         TEXT viento_direccion "modelo"
@@ -308,6 +311,7 @@ erDiagram
 | `tarea_agregados()` | asyncio task | 5 s iniciales, luego 15 s | Recalcula agregados con `asyncio.to_thread` y hace broadcast. |
 | `tarea_fallback_sensores()` | asyncio task | Chequeo cada 10 s, publicación cada 60 s | Publica datos del modelo si no hay MQTT válido. |
 | `tarea_respaldo()` | asyncio task | 20 s iniciales, luego 6 h | Copia consistente de SQLite con `to_thread`, verifica integridad y rota las copias. |
+| `/ws/sistema` | WebSocket admin | Cada 3 s por cliente conectado | Snapshot de `psutil` y estado de SQLite; valida la cookie de sesión antes de enviar. |
 | WebSocket del navegador | JS en el cliente | Reconexión con `setTimeout` de 3 s | Indicador "Desconectado / Conectando / En vivo / Reconectando". |
 
 Las consultas a SQLite y el cierre de minutos se hacen con `asyncio.to_thread`
@@ -320,7 +324,7 @@ en las tareas periódicas, así no se bloquea el event loop ni el broadcast.
 | Origen | Buffer local del ESP32 (firmware anterior). | Mensajes MQTT + reloj del servidor. |
 | Frecuencia | ~1 Hz, 4643 filas, ~88 min. | ~1 cada 3 s. |
 | Timestamp | Contador sin sincronizar (epoch inválido de ~1996). | `ts_adquisicion` del ESP32 + `fecha_hora` UTC del servidor. |
-| Columnas | `timestamp, t_bmp, presion_hpa, altitud, t_dht, humedad`. | 18 columnas en `mediciones` (incluye `lux`) + referencia separada. |
+| Columnas | `timestamp, t_bmp, presion_hpa, altitud, t_dht, humedad`. | 20 columnas en `mediciones` (incluye `lux` y `t_chip`) + referencia separada. |
 | Uso | Desarrollo y pruebas de calidad de datos. | Histórico operativo del dashboard. |
 
 No se mezclan en consultas: cada fuente tiene su propio esquema y repositorio.
@@ -341,7 +345,7 @@ Ver la [guía de validación](https://github.com/EstebanBertoni/estacion_meteoro
 | Sin respaldo | La base era un único archivo sin copias propias. | Resuelto: copia cada 6 h con API de SQLite, `integrity_check` y retención de 8 copias; estado en `/health`. |
 | Alertas invisibles | El backend calculaba y sonaba las alertas, pero el dashboard no las mostraba. | Resuelto: banner accesible con `datos.alertas`, cierre manual y reapertura al cambiar la lista. |
 | Buffer LittleFS | Un límite fijo de 900 KB superaba los 896 KB reales de `huge_app` y las escrituras no se verificaban. | Resuelto: límite dinámico a la mitad del espacio útil, reserva de 64 KB, escritura verificada y recuperación de `buffer.tmp` tras un corte. |
-| Seguridad | MQTT autenticado; CORS `*` y HTTP/WS sin autenticación. | Apto solo para red local. |
+| Seguridad | MQTT autenticado; HTTP/WS públicos y CORS `*`. | Resuelto para LAN: login PBKDF2, cookie `HttpOnly`/`SameSite`, rate limit, auditoría, CORS cerrado y `/ws/sistema` autenticado. HTTPS queda documentado para publicación externa. |
 
 **Lección sobre la limpieza de duplicados:** `fecha_hora` tiene resolución de
 1 segundo y el buffer del ESP32 puede reenviar varias lecturas distintas en el
@@ -359,3 +363,53 @@ menor `id`. El histórico actual no tiene duplicados exactos bajo ese criterio.
 | `Pagina_Web` | Rama de desarrollo: agregados diarios, procedencia explícita, alertas, fallback y fix del WebSocket (`4b00a20`). |
 | `legacy/Estacion_Meteorologica_V1.0` | Rama histórica renombrada en el remoto (`c72881b`). |
 | `Estacion_Meteorologica_V1.0` | Versión inicial V1.0 (rama local histórica). |
+
+## 13. Administración remota, recursos y `t_chip` (2026-12-03)
+
+### Autenticación
+
+- La contraseña se guarda como `pbkdf2_sha256$iteraciones$sal$hash` en
+  `backend/credentials.py`, fuera de Git. Se usa `hmac.compare_digest` para
+  comparar usuario, hash y tokens.
+- La sesión es un token aleatorio en un diccionario en memoria con TTL de
+  12 h. La cookie `estacion_sesion` es `HttpOnly`, `SameSite=Lax`, `path=/` y
+  `Secure` configurable. Un reinicio invalida todas las sesiones.
+- Rate limiting en dos cubetas (IP y usuario/IP): 5 y 10 fallos en 5 minutos
+  bloquean 15 minutos. El login responde `429` con `Retry-After`.
+- Cada evento relevante se agrega a un anillo de 300 entradas, se imprime y se
+  anexa a `backend/logs/auditoria.log`.
+
+### Endpoints y WebSocket
+
+- Públicos: dashboard, `/health`, `/api/v1/actual`, `/api/v1/historial`,
+  `/api/v1/referencia`, `/ws/clima`.
+- Autenticados: `/api/v1/admin/*` y `/ws/sistema`. El WebSocket acepta la
+  conexión y la cierra con código `1008` si la cookie no corresponde a una
+  sesión admin; el cliente vuelve a verificar la sesión.
+- CORS se limita a `CORS_ORIGENES` (por defecto localhost/127.0.0.1). El
+  dashboard normal es mismo origen, así que no depende de CORS.
+
+### Recursos del sistema
+
+`funciones/sistema.py` usa `psutil` para CPU, RAM/swap, disco, I/O, red,
+uptime del equipo y del proceso. `funciones/database.py` aporta tamaño, filas
+y copias. El conteo de filas se cachea 15 s para no repetir `COUNT(*)` cada 3 s
+desde cada cliente. La temperatura del servidor no se expone: la única
+temperatura de chip es `t_chip` del ESP32.
+
+### Temperatura del chip
+
+- El sketch del ESP32 agrega `doc["t_chip"] = temperatureRead()` antes de
+  serializar el JSON.
+- El backend valida `-40 … 125 °C`, promedia por minuto e inserta en
+  `mediciones.t_chip`. El fallback de Open-Meteo deja `t_chip = NULL`.
+- El dashboard agrega la tarjeta **Temperatura del chip ESP32** con histórico
+  y una nota que aclara que es orientativa y no ambiente.
+
+### Prueba de compactación
+
+Para no esperar a llenar 208 KB, el sketch admite el define de compilación
+`BUFFER_COMPACTAR_BYTES_PRUEBA`. Con un umbral de 8 KB se observa
+`[BUFFER] Compactado: tramo confirmado eliminado` en el monitor serie. La
+compilación de producción no define ese símbolo y vuelve al umbral
+`bufferMaxBytes / 2`.

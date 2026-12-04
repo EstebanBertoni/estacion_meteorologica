@@ -86,7 +86,15 @@ pip install -r requirements.txt
   reabrirlo, enviar `config` por el Monitor Serie (115200 baud). Ver
   [`firmware/README.md`](firmware/README.md).
 
-`credentials.py`, `credentials.h` y `ca_cert.h` están en `.gitignore`.
+- Administrador web: en `backend/credentials.py` definir `ADMIN_USUARIO` y
+  `ADMIN_PASSWORD_HASH`. La contraseña **no se guarda en claro**: generar el
+  hash con
+  `python -c "from funciones.auth import hash_password; print(hash_password('TU_CLAVE'))"`
+  desde `backend/`. Si faltan esos valores, el login responde `503` y el resto
+  del dashboard sigue funcionando.
+
+`credentials.py`, `credentials.h`, `ca_cert.h`, `wifi_redes.h` y `backend/logs/`
+están en `.gitignore`.
 
 ### Levantar el backend
 
@@ -135,6 +143,10 @@ Las demás constantes están al inicio de `backend/main.py`:
 | `INTERVALO_RECONEXION_MQTT` | `5` | Reintento de conexión al broker. |
 | `INTERVALO_RESPALDO_S` | `21600` | Cada cuánto se copia la base (6 h). |
 | `RESPALDOS_A_RETENER` | `8` | Copias que se conservan en `backend/backups/`. |
+| `INTERVALO_SISTEMA_S` | `3.0` | Cadencia del WebSocket de recursos (`/ws/sistema`). |
+| `SESSION_TTL_S` | `43200` | Duración de la sesión de administrador (12 h, en `credentials.py`). |
+| `COOKIE_SECURE` | `False` | Activar solo al publicar el backend por HTTPS. |
+| `CORS_ORIGENES` | locales | Orígenes permitidos; el dashboard usa el mismo origen. |
 
 ## Contrato MQTT
 
@@ -145,12 +157,15 @@ Las demás constantes están al inicio de `backend/main.py`:
 | `t_bmp` | `temp_bmp` | −50 … 60 | °C |
 | `presion` | `press` | 300 … 1100 | hPa |
 | `rssi` | — | entero | dBm |
+| `lux` | — | 0 … 65535 | lx |
+| `t_chip` | — | −40 … 125 | °C (sensor interno ESP32) |
 | `ts_epoch` | — | ≥ 1.700.000.000 | s UTC |
 
 El firmware además publica `ip_esp32`, `red_ssid`, `bmp_ok` y `dht_ok`;
 esos metadatos no se persisten. `ts_epoch` se convierte a `ts_adquisicion`
 solo si es razonablemente reciente; si no, se guarda `NULL`, nunca una hora
-falsa.
+falsa. `t_chip` es la lectura de `temperatureRead()` del propio ESP32: es
+orientativa (±5 °C), sube con el Wi-Fi y **no** es temperatura ambiente.
 
 ## Procedencia, modelo y fallback
 
@@ -207,8 +222,8 @@ para que no desaparezcan del dashboard.
 
 `latest_data` contiene telemetría, derivadas (`altitud`, `punto_rocio`,
 `sensacion_termica`, `humedad_absoluta`, `vpd`, `bulbo_humedo`, `base_nubes`,
-`presion_mar`, `densidad_aire`), viento/lluvia del modelo, agregados,
-`alertas` y los campos de procedencia.
+`presion_mar`, `densidad_aire`), `t_chip` (sensor interno del ESP32),
+viento/lluvia del modelo, agregados, `alertas` y los campos de procedencia.
 
 La altura barométrica es una **estimación** con presión de referencia fija,
 no una medición: no debe interpretarse como altura real.
@@ -222,7 +237,15 @@ no una medición: no debe interpretarse como altura real.
 | `GET /api/v1/actual` | Estado completo `latest_data`. |
 | `GET /api/v1/historial?limite=100` | Últimas N mediciones (1 … 1000), más recientes primero. |
 | `GET /api/v1/referencia` | Última observación de Open-Meteo o `{"estado":"SIN_DATOS"}`. |
-| `WS /ws/clima` | Envía el estado al conectarse y una copia actualizada en cada cambio. |
+| `WS /ws/clima` | Envía el estado al conectarse y una copia actualizada en cada cambio. Público. |
+| `GET /api/v1/auth/sesion` | Estado público de la sesión (autenticado sí/no y vencimiento). |
+| `POST /api/v1/auth/login` | Valida usuario/contraseña, aplica rate limit y crea la cookie `HttpOnly`. |
+| `POST /api/v1/auth/logout` | Cierra la sesión y borra la cookie. |
+| `GET /api/v1/admin/sistema` | Snapshot de CPU, RAM, disco, red, uptime, proceso y base. **Solo admin.** |
+| `GET /api/v1/admin/respaldos` | Lista las copias disponibles. **Solo admin.** |
+| `POST /api/v1/admin/respaldos` | Crea y verifica una copia manual. **Solo admin.** |
+| `GET /api/v1/admin/auditoria` | Últimos eventos de login y administración. **Solo admin.** |
+| `WS /ws/sistema` | Recursos del equipo cada 3 s, autenticado con la cookie de sesión. |
 
 Ejemplo de `/health`:
 
@@ -250,10 +273,11 @@ Ejemplo de `/health`:
 
 `init_db()` crea/migra dos tablas:
 
-- **`mediciones`**: una fila por mensaje MQTT válido (≈1 cada 3 s). Guarda
-  `ts_adquisicion`, `fecha_hora` (recepción en el servidor), sensores, RSSI,
-  derivadas, viento/lluvia del modelo y `fuente_sensores`. Los valores
-  ausentes se guardan como `NULL`. Tiene índice por `fecha_hora`.
+- **`mediciones`**: una fila promediada por minuto y por fuente (no una por
+  mensaje). Guarda `ts_adquisicion`, `fecha_hora` (recepción o inicio del
+  minuto cerrado), sensores (incluido `lux` y `t_chip`), RSSI, derivadas,
+  viento/lluvia del modelo y `fuente_sensores`. Los valores ausentes se
+  guardan como `NULL`. Tiene índice por `fecha_hora`.
 - **`referencia_openmeteo`**: histórico canónico del modelo, con índice
   único por `fecha_observacion` (reconsultar no duplica filas). Incluye
   `lluvia_mm_h` y `prob_lluvia`.
@@ -274,6 +298,33 @@ las últimas **8** copias (~2 días) y el resultado se expone en `/health` como
 - Si falla, el error queda en `/health` (`respaldo.ok = false`) y en el log
   como `[RESPALDO ERROR]`; la tarea se reintenta en el siguiente ciclo.
 
+## Administración remota y seguridad
+
+El dashboard meteorológico (`/ws/clima`, `/api/v1/actual`, `/api/v1/historial`)
+sigue siendo público dentro de la red local. La administración se habilita con
+el botón **Ingresar** de la cabecera:
+
+- **Contraseña:** PBKDF2-HMAC-SHA256 con sal aleatoria (600.000 iteraciones).
+  Solo se guarda el hash en `backend/credentials.py`; la clave original no se
+  conserva.
+- **Sesión:** token aleatorio en memoria, cookie `estacion_sesion`
+  `HttpOnly` + `SameSite=Lax`, duración 12 h. Al reiniciar el backend las
+  sesiones se invalidan.
+- **Rate limiting:** 5 fallos por usuario/IP o 10 por IP en 5 minutos bloquean
+  el login 15 minutos.
+- **Auditoría:** cada login, logout, respaldo manual y conexión al WebSocket
+  del sistema se registra en `backend/logs/auditoria.log` (gitignoreado) y se
+  muestra en el panel.
+- **Panel:** CPU, RAM, disco, red, uptime, proceso, tamaño de SQLite, filas y
+  respaldos. Se actualiza por `/ws/sistema` cada 3 s y permite crear un respaldo
+  manual verificado.
+- **CORS:** cerrado a los orígenes locales configurados; el dashboard normal
+  usa el mismo origen y no requiere CORS.
+- **Alcance:** pensado para **red local por HTTP**. Para publicarlo en
+  Internet hace falta HTTPS (reverse proxy o túnel con certificado), poner
+  `COOKIE_SECURE = True` y revisar la superficie expuesta. No se expone
+  directamente a Internet en esta versión.
+
 ## Firmware
 
 Los sketches del Nano y el ESP32, el protocolo serial, el cableado y el
@@ -289,10 +340,12 @@ estacion_meteorologica/
 │   ├── credentials.py          # gitignoreado
 │   ├── credentials.py.example  # plantilla versionada
 │   └── funciones/
-│       ├── database.py         # Esquema, inserción y consultas
+│       ├── database.py         # Esquema, inserción, consultas y respaldos
 │       ├── openmeteo.py        # Cliente del modelo + prob_lluvia
 │       ├── consultar_datos.py  # Agregados diarios
 │       ├── alerta.py           # Umbrales, cooldown y sonido
+│       ├── auth.py             # PBKDF2, sesiones, rate limit y auditoría
+│       ├── sistema.py          # Métricas de psutil y estado de SQLite
 │       └── sucriber.py         # Suscriptor de depuración
 ├── docs/
 │   ├── ARQUITECTURA.md
@@ -334,16 +387,19 @@ leer la [guía de validación](https://github.com/EstebanBertoni/estacion_meteor
 
 ## Limitaciones
 
-- CORS abierto (`*`) y sin autenticación en HTTP ni WebSocket: apto para red
-  local, no para exposición pública. MQTT sí requiere credenciales.
-- Las llamadas a SQLite son síncronas dentro del loop de asyncio.
+- La administración remota está pensada para la **red local**. No hay HTTPS
+  propio: si se publica fuera de la LAN, usar un reverse proxy con certificado
+  y activar `COOKIE_SECURE`.
+- Las llamadas a SQLite son síncronas dentro del loop de asyncio; las tareas
+  pesadas (respaldo, métricas, cierre de minuto) se derivan con
+  `asyncio.to_thread`.
 - El dashboard depende de que el backend se ejecute desde `backend/` por las
   rutas `../frontend`.
 - La procedencia del viento y la lluvia es modelo; nunca debe presentarse como
   medición instrumental de la estación.
+- `t_chip` es la temperatura interna del ESP32 (orientativa), no la
+  temperatura ambiente ni la del servidor.
 
 ## Pendientes
 
-El backlog actualizado (compactación del buffer, inicio de sesión y
-administración remota, recursos del sistema en tiempo real y temperatura del
-chip con gráfico) está en [`docs/PENDIENTES.md`](docs/PENDIENTES.md).
+El backlog actualizado está en [`docs/PENDIENTES.md`](docs/PENDIENTES.md).

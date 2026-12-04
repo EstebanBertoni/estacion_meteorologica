@@ -56,6 +56,7 @@ def init_db():
             sensacion_termica REAL,
             rssi INTEGER,
             lux REAL,
+            t_chip REAL,
             viento_velocidad REAL,
             viento_rafaga REAL,
             viento_direccion TEXT,
@@ -71,6 +72,7 @@ def init_db():
     columnas_nuevas = [
         ("ts_adquisicion", "TEXT"),
         ("lux", "REAL"),
+        ("t_chip", "REAL"),
         ("viento_velocidad", "REAL"),
         ("viento_rafaga", "REAL"),
         ("viento_direccion", "TEXT"),
@@ -186,10 +188,10 @@ def insertar_medicion(data: dict, fecha_hora: str | None = None):
         INSERT INTO mediciones (
             ts_adquisicion, fecha_hora, temp_dht, humedad,
             temp_bmp, presion, altitud, punto_rocio, sensacion_termica, rssi,
-            lux,
+            lux, t_chip,
             viento_velocidad, viento_rafaga, viento_direccion, fuente_viento,
             lluvia_mm_h, fuente_lluvia, fuente_sensores
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         """,
         (
             data.get("ts_adquisicion"),
@@ -203,6 +205,7 @@ def insertar_medicion(data: dict, fecha_hora: str | None = None):
             data.get("sensacion_termica"),
             data.get("rssi"),
             data.get("lux"),
+            data.get("t_chip"),
             data.get("viento_velocidad"),
             data.get("viento_rafaga"),
             data.get("viento_direccion"),
@@ -364,3 +367,26 @@ def respaldar_base_datos(retener: int = 8) -> dict:
         "verificacion": resultado,
         "eliminados": eliminados,
     }
+
+
+def listar_respaldos() -> list[dict]:
+    """Lista las copias disponibles, de la más nueva a la más antigua."""
+    if not BACKUP_DIR.exists():
+        return []
+
+    copias = sorted(
+        BACKUP_DIR.glob("estacion_meteo_*.db"),
+        key=lambda ruta: ruta.stat().st_mtime,
+        reverse=True,
+    )
+
+    return [
+        {
+            "archivo": ruta.name,
+            "bytes": ruta.stat().st_size,
+            "modificado": datetime.fromtimestamp(
+                ruta.stat().st_mtime, tz=timezone.utc
+            ).isoformat(timespec="seconds"),
+        }
+        for ruta in copias
+    ]

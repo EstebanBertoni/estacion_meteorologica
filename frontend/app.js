@@ -77,6 +77,8 @@ const TARJETAS = [
 
     { clave: "lux",                titulo: "Luz", unidad: " lx", decimales: 2, color:"var(--brand-4)", grupo: "Luz", ayuda: "Iluminancia medida por el BH1750 (sensor local)"},
 
+    { clave: "t_chip",            titulo: "Temperatura del chip ESP32", unidad: " °C", decimales: 1, color: "var(--brand-8)", grupo: "ESP32", ayuda: "Sensor interno del ESP32 (temperatureRead). Es orientativo (±5 °C) y sube con el Wi-Fi: no mide la temperatura ambiente." },
+
     { clave: "dia",                titulo: "Salida del sol",        unidad: "",  decimales: 0, color:"var(--brand-4)",         grupo: "Dia",     ayuda: "Horario de la salida del sol"},
     { clave: "noche",              titulo: "Puesta del sol",        unidad: "",  decimales: 0, color:"var(--brand-4)",         grupo: "Dia",     ayuda: "Horario de la puesta del sol"},
     { clave: "lunar",              titulo: "Fase Lunar",            unidad: "",  decimales: 0, color:"var(--brand-4)",         grupo: "Dia",     ayuda: "Fase lunar activa"},
@@ -104,6 +106,7 @@ const MAPA_HISTORIAL = {
     punto_rocio: "punto_rocio",
     sensacion_termica: "sensacion_termica",
     rssi: "rssi",
+    t_chip: "t_chip",
     vel_viento: "viento_velocidad",
     raf_viento: "viento_rafaga",
     lluvia_mm_h: "lluvia_mm_h",
@@ -883,6 +886,548 @@ function conectarWebSocket() {
 }
 
 // ------------------------------------------------------------
+// ADMINISTRACIÓN: LOGIN, RECURSOS DEL SISTEMA Y RESPALDOS
+// ------------------------------------------------------------
+
+const panelAdmin = document.getElementById("panelAdmin");
+const btnSesion = document.getElementById("btnSesion");
+const sesionEstado = document.getElementById("sesionEstado");
+const modalLogin = document.getElementById("modalLogin");
+const formLogin = document.getElementById("formLogin");
+const loginUsuario = document.getElementById("loginUsuario");
+const loginPassword = document.getElementById("loginPassword");
+const loginError = document.getElementById("loginError");
+const btnEntrar = document.getElementById("btnEntrar");
+const btnCerrarLogin = document.getElementById("btnCerrarLogin");
+const btnSalir = document.getElementById("btnSalir");
+const btnRespaldoAhora = document.getElementById("btnRespaldoAhora");
+const metricasSistema = document.getElementById("metricasSistema");
+const listaRespaldos = document.getElementById("listaRespaldos");
+const listaAuditoria = document.getElementById("listaAuditoria");
+const panelNota = document.getElementById("panelNota");
+const panelSubtitulo = document.getElementById("panelSubtitulo");
+
+const URL_SESION = "/api/v1/auth/sesion";
+const URL_LOGIN = "/api/v1/auth/login";
+const URL_LOGOUT = "/api/v1/auth/logout";
+const URL_SISTEMA = "/api/v1/admin/sistema";
+const URL_RESPALDOS = "/api/v1/admin/respaldos";
+const URL_AUDITORIA = "/api/v1/admin/auditoria?limite=80";
+
+let sesionActual = null;
+let socketSistema = null;
+let temporizadorSistema = null;
+
+function formatearBytes(valor) {
+    const numero = Number(valor);
+    if (!Number.isFinite(numero) || numero < 0) return "—";
+
+    const unidades = ["B", "KB", "MB", "GB", "TB"];
+    let indice = 0;
+    let tamano = numero;
+    while (tamano >= 1024 && indice < unidades.length - 1) {
+        tamano /= 1024;
+        indice += 1;
+    }
+    const decimales = indice === 0 || tamano >= 100 ? 0 : 1;
+    return `${tamano.toFixed(decimales)} ${unidades[indice]}`;
+}
+
+function formatearDuracion(segundos) {
+    const total = Number(segundos);
+    if (!Number.isFinite(total) || total < 0) return "—";
+
+    const dias = Math.floor(total / 86400);
+    const horas = Math.floor((total % 86400) / 3600);
+    const minutos = Math.floor((total % 3600) / 60);
+
+    if (dias > 0) return `${dias} d ${horas} h`;
+    if (horas > 0) return `${horas} h ${minutos} min`;
+    return `${minutos} min`;
+}
+
+function abrirModalLogin() {
+    if (!modalLogin) return;
+    modalLogin.hidden = false;
+    if (loginError) loginError.hidden = true;
+    if (formLogin) formLogin.reset();
+    if (loginUsuario) loginUsuario.focus();
+}
+
+function cerrarModalLogin() {
+    if (!modalLogin) return;
+    modalLogin.hidden = true;
+    if (loginError) loginError.hidden = true;
+}
+
+function mostrarErrorLogin(mensaje) {
+    if (!loginError) return;
+    loginError.textContent = mensaje;
+    loginError.hidden = false;
+}
+
+function detenerSistema() {
+    if (temporizadorSistema) {
+        clearTimeout(temporizadorSistema);
+        temporizadorSistema = null;
+    }
+    if (socketSistema) {
+        const actual = socketSistema;
+        socketSistema = null;
+        try { actual.close(); } catch { /* ya cerrado */ }
+    }
+}
+
+function aplicarSesion(sesion) {
+    const autenticado = Boolean(sesion && sesion.autenticado);
+    sesionActual = autenticado ? sesion : null;
+
+    if (sesionEstado) {
+        sesionEstado.textContent = autenticado
+            ? `Admin · ${sesion.usuario}`
+            : "Invitado";
+    }
+    if (btnSesion) {
+        btnSesion.textContent = autenticado ? "Panel" : "Ingresar";
+        btnSesion.classList.toggle("activo", autenticado);
+    }
+    if (panelAdmin) panelAdmin.hidden = !autenticado;
+
+    if (!autenticado) {
+        detenerSistema();
+        return;
+    }
+
+    if (panelSubtitulo) {
+        const expira = sesion.expira ? formatearFecha(sesion.expira) : "—";
+        panelSubtitulo.textContent =
+            `Sesión de ${sesion.usuario} (${sesion.rol}) · vence ${expira}`;
+    }
+
+    conectarSistemaWS();
+    cargarMetricas();
+    cargarRespaldos();
+    cargarAuditoria();
+}
+
+async function verificarSesion() {
+    try {
+        const respuesta = await fetch(URL_SESION, {
+            cache: "no-store",
+            credentials: "same-origin",
+        });
+        if (!respuesta.ok) throw new Error(`HTTP ${respuesta.status}`);
+        aplicarSesion(await respuesta.json());
+    } catch (error) {
+        console.warn("[AUTH] No se pudo verificar la sesión:", error.message);
+        aplicarSesion({ autenticado: false });
+    }
+}
+
+async function iniciarSesion(evento) {
+    evento.preventDefault();
+    if (!loginUsuario || !loginPassword) return;
+
+    if (btnEntrar) {
+        btnEntrar.disabled = true;
+        btnEntrar.textContent = "Entrando…";
+    }
+    if (loginError) loginError.hidden = true;
+
+    try {
+        const respuesta = await fetch(URL_LOGIN, {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            credentials: "same-origin",
+            body: JSON.stringify({
+                usuario: loginUsuario.value.trim(),
+                password: loginPassword.value,
+            }),
+        });
+
+        const cuerpo = await respuesta.json().catch(() => ({}));
+
+        if (!respuesta.ok) {
+            throw new Error(cuerpo.detail || `HTTP ${respuesta.status}`);
+        }
+
+        cerrarModalLogin();
+        aplicarSesion(cuerpo);
+    } catch (error) {
+        mostrarErrorLogin(error.message || "No se pudo iniciar sesión.");
+    } finally {
+        if (btnEntrar) {
+            btnEntrar.disabled = false;
+            btnEntrar.textContent = "Entrar";
+        }
+    }
+}
+
+async function cerrarSesionAdmin() {
+    try {
+        await fetch(URL_LOGOUT, {
+            method: "POST",
+            credentials: "same-origin",
+        });
+    } catch (error) {
+        console.warn("[AUTH] Error al cerrar sesión:", error.message);
+    }
+    aplicarSesion({ autenticado: false });
+    if (panelNota) panelNota.textContent = "";
+}
+
+function crearMetrica(titulo, valor, detalle, porcentaje, opciones = {}) {
+    const bloque = document.createElement("div");
+    bloque.className = "metrica";
+    if (opciones.alerta) bloque.classList.add("metrica-alerta");
+
+    const nombre = document.createElement("span");
+    nombre.className = "metrica-titulo";
+    nombre.textContent = titulo;
+
+    const numero = document.createElement("strong");
+    numero.className = "metrica-valor";
+    numero.textContent = valor;
+
+    const texto = document.createElement("span");
+    texto.className = "metrica-detalle";
+    texto.textContent = detalle;
+
+    bloque.append(nombre, numero);
+
+    if (Number.isFinite(porcentaje)) {
+        const barra = document.createElement("div");
+        barra.className = "barra";
+        if (porcentaje >= 90) barra.classList.add("barra-bad");
+        else if (porcentaje >= 75) barra.classList.add("barra-warn");
+
+        const relleno = document.createElement("span");
+        relleno.style.width = `${Math.max(0, Math.min(100, porcentaje))}%`;
+        barra.appendChild(relleno);
+        bloque.appendChild(barra);
+    }
+
+    bloque.appendChild(texto);
+    return bloque;
+}
+
+function renderMetricas(datos) {
+    if (!metricasSistema) return;
+    metricasSistema.replaceChildren();
+
+    if (!datos || datos.disponible === false) {
+        const aviso = document.createElement("p");
+        aviso.className = "nota";
+        aviso.textContent = "Métricas del sistema no disponibles en este equipo.";
+        metricasSistema.appendChild(aviso);
+        return;
+    }
+
+    const cpu = datos.cpu || {};
+    const memoria = datos.memoria || {};
+    const disco = datos.disco || {};
+    const red = datos.red || {};
+    const proceso = datos.proceso || {};
+    const baseDatos = datos.base_datos || {};
+    const respaldos = baseDatos.respaldos || {};
+
+    const carga = Array.isArray(cpu.carga) && cpu.carga.length
+        ? ` · carga ${cpu.carga.map(v => v.toFixed(2)).join(" / ")}`
+        : "";
+
+    metricasSistema.appendChild(crearMetrica(
+        "CPU",
+        cpu.porcentaje === null || cpu.porcentaje === undefined
+            ? "—"
+            : `${cpu.porcentaje.toFixed(1)} %`,
+        `${cpu.nucleos ?? "—"} núcleos${carga}`,
+        Number(cpu.porcentaje),
+    ));
+
+    metricasSistema.appendChild(crearMetrica(
+        "Memoria RAM",
+        memoria.porcentaje === null || memoria.porcentaje === undefined
+            ? "—"
+            : `${memoria.porcentaje.toFixed(1)} %`,
+        `${formatearBytes(memoria.usado)} de ${formatearBytes(memoria.total)}`
+            + ` · swap ${memoria.swap_porcentaje ?? "—"} %`,
+        Number(memoria.porcentaje),
+    ));
+
+    metricasSistema.appendChild(crearMetrica(
+        "Disco del sistema",
+        disco.porcentaje === null || disco.porcentaje === undefined
+            ? "—"
+            : `${disco.porcentaje.toFixed(1)} %`,
+        `${formatearBytes(disco.usado)} de ${formatearBytes(disco.total)}`
+            + ` · libre ${formatearBytes(disco.libre)}`,
+        Number(disco.porcentaje),
+    ));
+
+    metricasSistema.appendChild(crearMetrica(
+        "Red",
+        `↑ ${formatearBytes(red.envio_bps)}/s`,
+        `↓ ${formatearBytes(red.recepcion_bps)}/s · `
+            + `total ↑ ${formatearBytes(red.enviado)} ↓ ${formatearBytes(red.recibido)}`,
+    ));
+
+    metricasSistema.appendChild(crearMetrica(
+        "Uptime",
+        formatearDuracion(datos.uptime_s),
+        `Proceso: ${formatearDuracion(proceso.uptime_s)} · PID ${proceso.pid ?? "—"}`,
+    ));
+
+    metricasSistema.appendChild(crearMetrica(
+        "Proceso backend",
+        `${Number(proceso.cpu_porcentaje ?? 0).toFixed(1)} % CPU`,
+        `${formatearBytes(proceso.memoria)} RAM · ${proceso.hilos ?? "—"} hilos`,
+        Number(proceso.cpu_porcentaje),
+    ));
+
+    metricasSistema.appendChild(crearMetrica(
+        "Base de datos",
+        formatearBytes(baseDatos.bytes),
+        `${baseDatos.filas ?? "—"} mediciones · `
+            + `${respaldos.cantidad ?? 0} respaldos (${formatearBytes(respaldos.bytes)})`,
+    ));
+
+    metricasSistema.appendChild(crearMetrica(
+        "Último respaldo",
+        respaldos.cuando ? formatearFecha(respaldos.cuando) : "Sin copias",
+        respaldos.ultimo || "Todavía no se generó ninguna copia",
+    ));
+
+    if (panelNota) {
+        const alertas = Array.isArray(datos.alertas) ? datos.alertas : [];
+        panelNota.textContent = alertas.length
+            ? `Avisos: ${alertas.join(" · ")}`
+            : `Snapshot: ${formatearFecha(datos.cuando)}`;
+        panelNota.classList.toggle("nota-alerta", alertas.length > 0);
+    }
+}
+
+async function cargarMetricas() {
+    if (!sesionActual) return;
+    try {
+        const respuesta = await fetch(URL_SISTEMA, {
+            cache: "no-store",
+            credentials: "same-origin",
+        });
+        if (respuesta.status === 401) {
+            await verificarSesion();
+            return;
+        }
+        if (!respuesta.ok) throw new Error(`HTTP ${respuesta.status}`);
+        renderMetricas(await respuesta.json());
+    } catch (error) {
+        console.warn("[SISTEMA] No se pudieron cargar las métricas:", error.message);
+    }
+}
+
+function conectarSistemaWS() {
+    if (!sesionActual) return;
+    if (socketSistema &&
+        (socketSistema.readyState === WebSocket.OPEN ||
+         socketSistema.readyState === WebSocket.CONNECTING)) {
+        return;
+    }
+
+    const protocolo = window.location.protocol === "https:" ? "wss:" : "ws:";
+    const url = `${protocolo}//${window.location.host}/ws/sistema`;
+
+    try {
+        socketSistema = new WebSocket(url);
+    } catch (error) {
+        console.warn("[SISTEMA] No se pudo abrir el WebSocket:", error.message);
+        return;
+    }
+
+    socketSistema.onmessage = (evento) => {
+        try {
+            renderMetricas(JSON.parse(evento.data));
+        } catch (error) {
+            console.error("[SISTEMA] Mensaje inválido:", error);
+        }
+    };
+
+    socketSistema.onclose = (evento) => {
+        socketSistema = null;
+        if (!sesionActual) return;
+
+        if (evento.code === 1008) {
+            // La sesión venció o la cookie ya no es válida.
+            verificarSesion();
+            return;
+        }
+
+        temporizadorSistema = setTimeout(() => {
+            if (sesionActual) conectarSistemaWS();
+        }, 3000);
+    };
+
+    socketSistema.onerror = () => {
+        // onclose se encarga de reintentar.
+    };
+}
+
+async function cargarRespaldos() {
+    if (!listaRespaldos || !sesionActual) return;
+    try {
+        const respuesta = await fetch(URL_RESPALDOS, {
+            cache: "no-store",
+            credentials: "same-origin",
+        });
+        if (respuesta.status === 401) return verificarSesion();
+        if (!respuesta.ok) throw new Error(`HTTP ${respuesta.status}`);
+
+        const datos = await respuesta.json();
+        const copias = Array.isArray(datos.respaldos) ? datos.respaldos : [];
+
+        listaRespaldos.replaceChildren();
+        if (!copias.length) {
+            const item = document.createElement("li");
+            item.textContent = "Sin copias todavía.";
+            listaRespaldos.appendChild(item);
+            return;
+        }
+
+        copias.forEach(copia => {
+            const item = document.createElement("li");
+            const nombre = document.createElement("strong");
+            nombre.textContent = copia.archivo;
+            const detalle = document.createElement("span");
+            detalle.textContent =
+                `${formatearBytes(copia.bytes)} · ${formatearFecha(copia.modificado)}`;
+            item.append(nombre, detalle);
+            listaRespaldos.appendChild(item);
+        });
+    } catch (error) {
+        console.warn("[RESPALDOS] No se pudieron listar:", error.message);
+    }
+}
+
+async function cargarAuditoria() {
+    if (!listaAuditoria || !sesionActual) return;
+    try {
+        const respuesta = await fetch(URL_AUDITORIA, {
+            cache: "no-store",
+            credentials: "same-origin",
+        });
+        if (respuesta.status === 401) return verificarSesion();
+        if (!respuesta.ok) throw new Error(`HTTP ${respuesta.status}`);
+
+        const datos = await respuesta.json();
+        const eventos = Array.isArray(datos.eventos) ? datos.eventos : [];
+
+        listaAuditoria.replaceChildren();
+        if (!eventos.length) {
+            const item = document.createElement("li");
+            item.textContent = "Sin eventos registrados.";
+            listaAuditoria.appendChild(item);
+            return;
+        }
+
+        eventos.slice(0, 25).forEach(evento => {
+            const item = document.createElement("li");
+            if (evento.exito === false) item.classList.add("evento-fallido");
+
+            const titulo = document.createElement("strong");
+            titulo.textContent = evento.evento;
+
+            const detalle = document.createElement("span");
+            detalle.textContent =
+                `${formatearFecha(evento.cuando)} · ${evento.usuario || "—"}`
+                + ` · ${evento.ip || "—"}`;
+
+            item.append(titulo, detalle);
+            listaAuditoria.appendChild(item);
+        });
+    } catch (error) {
+        console.warn("[AUDITORIA] No se pudo cargar:", error.message);
+    }
+}
+
+async function crearRespaldoManual() {
+    if (!btnRespaldoAhora || !sesionActual) return;
+
+    btnRespaldoAhora.disabled = true;
+    btnRespaldoAhora.textContent = "Respaldando…";
+
+    try {
+        const respuesta = await fetch(URL_RESPALDOS, {
+            method: "POST",
+            credentials: "same-origin",
+        });
+        const cuerpo = await respuesta.json().catch(() => ({}));
+
+        if (respuesta.status === 401) {
+            await verificarSesion();
+            return;
+        }
+        if (!respuesta.ok) {
+            throw new Error(cuerpo.detail || `HTTP ${respuesta.status}`);
+        }
+
+        if (panelNota) {
+            panelNota.textContent =
+                `Respaldo creado: ${cuerpo.archivo} · `
+                + `${formatearBytes(cuerpo.bytes)} · `
+                + `${cuerpo.filas} filas · integridad ${cuerpo.verificacion}`;
+            panelNota.classList.remove("nota-alerta");
+        }
+
+        await Promise.all([cargarRespaldos(), cargarMetricas(), cargarAuditoria()]);
+    } catch (error) {
+        if (panelNota) {
+            panelNota.textContent = `No se pudo crear el respaldo: ${error.message}`;
+            panelNota.classList.add("nota-alerta");
+        }
+    } finally {
+        btnRespaldoAhora.disabled = false;
+        btnRespaldoAhora.textContent = "Respaldar ahora";
+    }
+}
+
+function alternarPanel() {
+    if (!sesionActual) {
+        abrirModalLogin();
+        return;
+    }
+    if (!panelAdmin) return;
+    panelAdmin.hidden = !panelAdmin.hidden;
+    if (!panelAdmin.hidden) {
+        panelAdmin.scrollIntoView({
+            behavior: reduceMotion.matches ? "auto" : "smooth",
+            block: "start",
+        });
+    }
+}
+
+function inicializarAdministracion() {
+    if (btnSesion) btnSesion.addEventListener("click", alternarPanel);
+    if (formLogin) formLogin.addEventListener("submit", iniciarSesion);
+    if (btnCerrarLogin) btnCerrarLogin.addEventListener("click", cerrarModalLogin);
+    if (btnSalir) btnSalir.addEventListener("click", cerrarSesionAdmin);
+    if (btnRespaldoAhora) {
+        btnRespaldoAhora.addEventListener("click", crearRespaldoManual);
+    }
+
+    if (modalLogin) {
+        modalLogin.querySelectorAll("[data-cerrar-login]").forEach(elemento => {
+            elemento.addEventListener("click", cerrarModalLogin);
+        });
+    }
+
+    document.addEventListener("keydown", (evento) => {
+        if (evento.key === "Escape" && modalLogin && !modalLogin.hidden) {
+            cerrarModalLogin();
+        }
+    });
+
+    verificarSesion();
+}
+
+// ------------------------------------------------------------
 // INICIO
 // ------------------------------------------------------------
 
@@ -892,6 +1437,7 @@ document.addEventListener("DOMContentLoaded", () => {
     if (dashboard) dashboard.classList.add("entrando");
     conectarWebSocket();
     cargarHistorial();
+    inicializarAdministracion();
     setInterval(revisarEstado, CHECK_ESTADO_MS);
     setInterval(cargarHistorial, CARGAR_HISTORIAL_MS);
 });
