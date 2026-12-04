@@ -596,6 +596,315 @@ footer {
   z-index: 1;
 }
 
+/* ---------------- Sesión en la cabecera ---------------- */
+
+.header-derecha {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  flex-wrap: wrap;
+  gap: .6rem;
+}
+
+.acciones-sesion {
+  display: inline-flex;
+  align-items: center;
+  gap: .5rem;
+}
+
+.sesion-estado {
+  font-size: .78rem;
+  color: rgba(255, 255, 255, .85);
+  max-width: 18ch;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.boton-sesion {
+  font: inherit;
+  font-size: .8rem;
+  font-weight: 650;
+  color: #fff;
+  background: rgba(255, 255, 255, .18);
+  border: 1px solid rgba(255, 255, 255, .4);
+  border-radius: 9999px;
+  padding: .35rem .85rem;
+  cursor: pointer;
+  transition: background-color 0.2s, color 0.2s, transform 0.2s;
+}
+
+.boton-sesion:hover {
+  background: rgba(255, 255, 255, .3);
+  transform: translateY(-1px);
+}
+
+.boton-sesion.activo {
+  background: #fff;
+  color: var(--brand-1);
+  border-color: #fff;
+}
+
+/* ---------------- Panel de administración ---------------- */
+
+.panel-admin {
+  background: var(--card);
+  border: 1px solid var(--line);
+  border-top: 3px solid var(--brand-1);
+  border-radius: 12px;
+  padding: 1.1rem;
+  display: flex;
+  flex-direction: column;
+  gap: .9rem;
+  box-shadow: 0 4px 18px rgba(15, 23, 42, .08);
+  animation: entrarDetalle 0.5s cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+.panel-cabecera {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  flex-wrap: wrap;
+  gap: .75rem;
+}
+
+.panel-admin h2 { font-size: 1.1rem; font-weight: 650; }
+.panel-admin h3 { font-size: .92rem; font-weight: 650; margin-bottom: .45rem; }
+
+.panel-botones {
+  display: flex;
+  gap: .5rem;
+  flex-wrap: wrap;
+}
+
+.boton-panel {
+  font: inherit;
+  font-size: .8rem;
+  font-weight: 650;
+  color: var(--text);
+  background: color-mix(in srgb, var(--sub) 8%, var(--card));
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  padding: .45rem .8rem;
+  cursor: pointer;
+  transition: background-color 0.2s, border-color 0.2s, transform 0.2s;
+}
+
+.boton-panel:hover:not(:disabled) {
+  border-color: var(--brand-1);
+  transform: translateY(-1px);
+}
+
+.boton-panel:disabled {
+  opacity: .6;
+  cursor: wait;
+}
+
+.boton-primario {
+  background: linear-gradient(110deg, var(--brand-1), var(--brand-2));
+  border-color: transparent;
+  color: #fff;
+}
+
+.metricas {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(165px, 1fr));
+  gap: .65rem;
+}
+
+.metrica {
+  background: color-mix(in srgb, var(--sub) 6%, var(--card));
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  padding: .6rem .7rem;
+  display: flex;
+  flex-direction: column;
+  gap: .3rem;
+  min-width: 0;
+}
+
+.metrica-alerta {
+  border-color: color-mix(in srgb, var(--bad) 55%, var(--line));
+  background: color-mix(in srgb, var(--bad) 7%, var(--card));
+}
+
+.metrica-titulo {
+  font-size: .64rem;
+  letter-spacing: .08em;
+  text-transform: uppercase;
+  color: var(--sub);
+  font-weight: 700;
+}
+
+.metrica-valor {
+  font-size: 1.15rem;
+  font-weight: 700;
+  color: var(--text);
+  font-variant-numeric: tabular-nums;
+}
+
+.metrica-detalle {
+  font-size: .72rem;
+  line-height: 1.4;
+  color: var(--sub);
+  overflow-wrap: anywhere;
+}
+
+.barra {
+  height: 6px;
+  border-radius: 9999px;
+  background: var(--line);
+  overflow: hidden;
+}
+
+.barra span {
+  display: block;
+  height: 100%;
+  border-radius: inherit;
+  background: linear-gradient(90deg, var(--brand-1), var(--brand-2));
+  transition: width 0.4s ease;
+}
+
+.barra-warn span { background: var(--warn); }
+.barra-bad span { background: var(--bad); }
+
+.panel-columnas {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
+  gap: 1rem;
+}
+
+.lista-panel {
+  list-style: none;
+  display: flex;
+  flex-direction: column;
+  gap: .4rem;
+  max-height: 220px;
+  overflow: auto;
+}
+
+.lista-panel li {
+  background: color-mix(in srgb, var(--sub) 5%, var(--card));
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  padding: .45rem .6rem;
+  display: flex;
+  flex-direction: column;
+  gap: .12rem;
+  font-size: .78rem;
+  color: var(--sub);
+}
+
+.lista-panel strong {
+  font-size: .78rem;
+  color: var(--text);
+  overflow-wrap: anywhere;
+}
+
+.lista-panel .evento-fallido {
+  border-color: color-mix(in srgb, var(--bad) 50%, var(--line));
+}
+
+.lista-panel .evento-fallido strong { color: var(--bad); }
+
+.nota-alerta {
+  color: var(--bad);
+  font-weight: 600;
+}
+
+/* ---------------- Modal de login ---------------- */
+
+.modal {
+  position: fixed;
+  inset: 0;
+  z-index: 100;
+  display: grid;
+  place-items: center;
+  padding: 1rem;
+}
+
+.modal-fondo {
+  position: absolute;
+  inset: 0;
+  background: rgba(15, 23, 42, .62);
+  -webkit-backdrop-filter: blur(3px);
+  backdrop-filter: blur(3px);
+}
+
+.modal-caja {
+  position: relative;
+  width: min(100%, 380px);
+  background: var(--card);
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  padding: 1.3rem;
+  display: flex;
+  flex-direction: column;
+  gap: .8rem;
+  box-shadow: 0 24px 60px rgba(15, 23, 42, .35);
+  animation: entrarDetalle 0.3s cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+.modal-caja h2 { font-size: 1.2rem; font-weight: 650; }
+
+.campo {
+  display: flex;
+  flex-direction: column;
+  gap: .3rem;
+  font-size: .82rem;
+  font-weight: 650;
+  color: var(--sub);
+}
+
+.campo input {
+  font: inherit;
+  font-weight: 400;
+  color: var(--text);
+  background: var(--bg);
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  padding: .55rem .7rem;
+}
+
+.campo input:focus {
+  outline: none;
+  border-color: var(--brand-1);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--brand-1) 22%, transparent);
+}
+
+.login-error {
+  font-size: .8rem;
+  color: var(--bad);
+  background: color-mix(in srgb, var(--bad) 9%, var(--card));
+  border: 1px solid color-mix(in srgb, var(--bad) 35%, var(--line));
+  border-radius: 8px;
+  padding: .45rem .6rem;
+  line-height: 1.4;
+}
+
+.modal-acciones {
+  display: flex;
+  justify-content: flex-end;
+  gap: .5rem;
+  margin-top: .2rem;
+}
+
+@media (max-width: 720px) {
+  .header-inner {
+    padding-right: 0;
+    padding-top: 2.5rem;
+  }
+
+  .header-derecha {
+    width: 100%;
+    justify-content: space-between;
+  }
+
+  .sesion-estado {
+    display: none;
+  }
+}
+
 /* ---------------- Keyframes ---------------- */
 
 @keyframes derivaFondo {

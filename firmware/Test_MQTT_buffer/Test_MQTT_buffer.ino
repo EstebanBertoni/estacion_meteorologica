@@ -659,7 +659,15 @@ void setup() {
         bufferMaxBytes = (total > 2 * BUFFER_RESERVA_BYTES)
             ? (total - BUFFER_RESERVA_BYTES) / 2
             : total / 4;
+
+#ifdef BUFFER_COMPACTAR_BYTES_PRUEBA
+        // Compilación de prueba: fuerza un umbral bajo para ejercitar la
+        // compactación en hardware sin esperar a llenar 208 KB.
+        bufferCompactarBytes = BUFFER_COMPACTAR_BYTES_PRUEBA;
+        Serial.println("[FS] MODO PRUEBA: umbral de compactación forzado");
+#else
         bufferCompactarBytes = bufferMaxBytes / 2;
+#endif
 
         Serial.printf(
             "[FS] LittleFS OK. Total: %u KB, usado: %u KB, libre: %u KB\n",
@@ -756,6 +764,10 @@ void loop() {
                 doc["rssi"]     = WiFi.RSSI();
                 doc["ip_esp32"] = WiFi.localIP().toString();
                 doc["red_ssid"] = WiFi.SSID();
+
+                // Sensor interno del ESP32: orientativo, no ambiente.
+                // Se publica como t_chip y el backend lo promedia por minuto.
+                doc["t_chip"] = temperatureRead();
 
                 if (horaValida()) {
                     doc["ts_epoch"] = (long long)time(nullptr);

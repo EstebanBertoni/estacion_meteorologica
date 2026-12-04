@@ -180,6 +180,40 @@ medición → encolar en flash → publish() → si OK: avanzar cursor
 - El buffer **sobrevive** reinicios y flasheos (partición LittleFS
   independiente del firmware)
 
+### Prueba real de compactación (modo de verificación)
+
+Para ejercitar la compactación sin esperar a llenar 208 KB, el sketch admite
+un define de compilación que baja el umbral:
+
+```powershell
+arduino-cli compile `
+  --fqbn "esp32:esp32:esp32:PartitionScheme=huge_app" `
+  --build-path "$env:TEMP\fw_prueba" `
+  --build-property "compiler.cpp.extra_flags=-DBUFFER_COMPACTAR_BYTES_PRUEBA=8192" `
+  firmware\Test_MQTT_buffer
+
+arduino-cli upload `
+  -p COM7 `
+  --fqbn "esp32:esp32:esp32:PartitionScheme=huge_app,UploadSpeed=115200" `
+  --input-dir "$env:TEMP\fw_prueba" `
+  firmware\Test_MQTT_buffer
+```
+
+Con `8192` (8 KB) el umbral se alcanza en minutos. Verificar por Monitor Serie
+(115200):
+
+- Aparece `[FS] MODO PRUEBA: umbral de compactación forzado`.
+- Al superar el tramo confirmado: `[BUFFER] Compactado: tramo confirmado eliminado`.
+- `estado` muestra `Pendiente` acotado y el archivo no crece sin límite.
+- Tras reconectar Wi-Fi/broker, las mediciones pendientes se reenvían y el
+  backend las guarda con su `ts_adquisicion` original (no se duplican).
+- Prueba de corte: reiniciar el ESP32 durante una compactación; al arrancar
+  debe aparecer `[BUFFER] Recuperado buffer.tmp tras corte` o el buffer debe
+  seguir consistente.
+
+**Importante:** después de la prueba, volver a flashear el build de producción
+sin `-DBUFFER_COMPACTAR_BYTES_PRUEBA`, para restaurar el umbral real.
+
 ## Dependencias (versiones usadas)
 
 | Librería | Versión | Uso |
@@ -249,18 +283,36 @@ Verificar el arranque por serie (115200) antes de dar el flasheo por bueno:
 debe aparecer `[FS] LittleFS OK`, `[MQTT] Conectado` y, con `estado`,
 `Buffer max` con el límite calculado.
 
+## Payload MQTT
+
+El ESP32 publica en `estacion/telemetria` un JSON por línea. Campos relevantes:
+
+| Campo | Origen | Nota |
+|---|---|---|
+| `t_dht`, `humedad` | Nano / DHT22 | `null` si el sensor falla |
+| `t_bmp`, `presion` | Nano / BMP180 | `null` si el sensor falla |
+| `lux` | Nano / BH1750 | `null` si el sensor falla |
+| `bmp_ok`, `dht_ok`, `lux_ok` | Nano | Salud del sensor (no se persiste) |
+| `rssi` | ESP32 | Intensidad Wi-Fi en dBm |
+| `ip_esp32`, `red_ssid` | ESP32 | Metadatos (no se persisten) |
+| `ts_epoch` | ESP32 / NTP | UTC en segundos; `null` si no hubo NTP válido |
+| `t_chip` | ESP32 | `temperatureRead()` del SoC, en °C. **Orientativo** (±5 °C), sube con Wi-Fi: no es temperatura ambiente |
+
 ## Verificación post-flasheo
 
 1. Monitor serie del Nano (9600): un JSON por línea cada 3 s con
-   `bmp_ok`/`dht_ok`/`lux_ok` y la clave `lux` (null si el sensor falló)
+   `bmp_ok`/`dht_ok`/`lux_ok` y la clave `lux` (null si el sensor falló).
 2. Monitor serie del ESP32 (115200): `[CFG] Wi-Fi ...`, `[MQTT] Broker: ...`,
-   `[MQTT] Conectado`, encolados y publicaciones
+   `[MQTT] Conectado`, encolados y publicaciones. Con el build de prueba de
+   compactación también debe aparecer `[FS] MODO PRUEBA...`.
 3. Suscribirse al **mismo broker** configurado en el portal, p. ej.:
    `mosquitto_sub -h broker.hivemq.com -p 8883 --capath /etc/ssl/certs -t "estacion/telemetria" -v`
    (en Windows, con `-p 1883` contra un broker propio sin TLS). Verificar
-   JSON con `ts_epoch` razonable (~1.79e9).
+   JSON con `ts_epoch` razonable (~1.79e9) y clave `t_chip`.
 4. Confirmar en `http://127.0.0.1:8000/health` que `broker` coincide con el
-   del portal y `mqtt` dice `conectado`
-5. Prueba de resiliencia: desconectar el broker o la Wi-Fi, verificar
+   del portal y `mqtt` dice `conectado`.
+5. Confirmar que la medición viva trae `t_chip` y que aparece en el dashboard
+   (tarjeta “Temperatura del chip ESP32”) y en SQLite (`mediciones.t_chip`).
+6. Prueba de resiliencia: desconectar el broker o la Wi-Fi, verificar
    acumulación en el buffer, reactivar y confirmar el reenvío con
-   `ts_adquisicion` original en la base de datos
+   `ts_adquisicion` original en la base de datos.
