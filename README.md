@@ -190,7 +190,7 @@ Umbrales definidos en `backend/funciones/alerta.py`:
 
 | Magnitud | Umbral |
 |---|---|
-| Temperatura DHT22 | 38 °C |
+| Temperatura DHT22 | 42 °C |
 | Viento (modelo) | 60 km/h |
 | Lluvia (modelo) | 50 mm |
 

@@ -26,7 +26,7 @@ except ImportError:
 
 # --- UMBRALES (fuente única de verdad) --------------------------------
 
-UMBRAL_TEMPERATURA = 38.0   # °C
+UMBRAL_TEMPERATURA = 42.0   # °C
 UMBRAL_VIENTO = 60.0        # km/h
 UMBRAL_LLUVIA = 50.0        # mm
 

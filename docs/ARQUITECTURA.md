@@ -219,7 +219,7 @@ Umbrales en `backend/funciones/alerta.py`:
 
 | Magnitud | Umbral | Fuente |
 |---|---|---|
-| Temperatura | 38 °C | DHT22 local (o fallback, marcado). |
+| Temperatura | 42 °C | DHT22 local (o fallback, marcado). |
 | Viento | 60 km/h | Open-Meteo. |
 | Lluvia | 50 mm | Open-Meteo. |
 
