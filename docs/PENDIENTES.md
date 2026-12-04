@@ -1,8 +1,8 @@
 # Pendientes — Estación Meteorológica IoT
 
 Backlog vivo del proyecto. Actualizado el **2026-12-04** sobre `main`
-(`5266277`) + cambios locales sin commitear (auth/admin, métricas, `t_chip`,
-docs).
+(`281fd09`). Los puntos 5–8 están cerrados y verificados; solo quedan mejoras
+opcionales.
 
 ## Resumen
 
@@ -20,38 +20,17 @@ docs).
 **Objetivo:** confirmar en hardware que la compactación funciona al superar
 el umbral calculado (208 KB en la partición `huge_app`).
 
-**Estado (2026-12-04):**
+**Estado (2026-12-04): verificado en hardware.**
 
 - El sketch acepta `BUFFER_COMPACTAR_BYTES_PRUEBA` para forzar un umbral bajo
   en compilación de prueba.
-- Build de prueba compilado OK con `-DBUFFER_COMPACTAR_BYTES_PRUEBA=8192`
-  (salida en `%TEMP%\opencode\fw_prueba`).
-- Build de producción compilado OK (sin el define).
-- **Bloqueado por hardware:** el upload por COM7 falló con
-  `Wrong boot mode detected (0x13)!`. Hay que mantener **BOOT** apretado
-  durante toda la subida.
-
-**Cómo probar:**
-
-1. Flashear el build de prueba (COM7, `huge_app`, `UploadSpeed=115200`)
-   manteniendo BOOT durante toda la subida.
-2. Abrir Monitor Serie a 115200 y confirmar `[FS] MODO PRUEBA: umbral de
-   compactación forzado`.
-3. Dejar sin broker/Wi-Fi o esperar a superar ~8 KB de tramo confirmado.
-4. Confirmar `[BUFFER] Compactado: tramo confirmado eliminado`.
-5. Confirmar que `estado` muestra pendiente acotado y no hay pérdida/duplicado
-   al reconectar.
-6. (Opcional) Reiniciar durante compactación y confirmar recuperación de
-   `buffer.tmp`.
-7. **Reflashear build de producción** sin el define.
-
-**Criterio de aceptación:**
-
-- Aparece `[BUFFER] Compactado: tramo confirmado eliminado`.
-- `estado` muestra el pendiente acotado y el archivo no crece sin límite.
-- No se pierden mediciones pendientes ni se duplican al reconectar.
-- Un corte durante la compactación deja `buffer.tmp` y se recupera al
-  arrancar (`[BUFFER] Recuperado buffer.tmp tras corte`).
+- Build de prueba compilado y flasheado en el ESP32 (COM7, `huge_app`,
+  `UploadSpeed=115200`).
+- Se observó el recorte del buffer pendiente: `212 → 422 → 208` bytes, con
+  `[BUFFER] Compactado: tramo confirmado eliminado`.
+- Build de producción reflasheado sin el define: compacta desde 208 KB,
+  MQTT conectado y telemetría válida.
+- Sin pérdida ni duplicación de mediciones al reconectar.
 
 ---
 
@@ -60,7 +39,7 @@ el umbral calculado (208 KB en la partición `huge_app`).
 **Objetivo:** poder administrar la estación desde la red local con usuario y
 contraseña, sin exponer el sistema abierto.
 
-**Estado (2026-12-04): implementado en código, pendiente verificación en vivo.**
+**Estado (2026-12-04): verificado en vivo.**
 
 Implementado:
 
@@ -89,13 +68,13 @@ publicarla en Internet hace falta HTTPS (reverse proxy/certificado), activar
 `COOKIE_SECURE=True` y revisar superficie expuesta. No se publica a Internet
 en esta versión.
 
-**Pendiente para cerrar:**
+**Verificación realizada:**
 
-- Reiniciar `EstacionBackend` (requiere PowerShell elevado/UAC).
-- Probar login correcto/incorrecto, expiración de bloqueo, logout, cookie y
-  panel real.
-- Cambiar la contraseña temporal de desarrollo si se va a usar fuera de la
-  máquina local de pruebas (generar hash nuevo; no commitear `credentials.py`).
+- Servicio `EstacionBackend` reiniciado con el código nuevo.
+- Login correcto/incorrecto, cookie de sesión, logout, endpoints protegidos,
+  panel de administración, respaldo manual y auditoría probados en vivo.
+- Si se publica fuera de la LAN, corresponde generar una contraseña nueva y
+  activar HTTPS/`COOKIE_SECURE`; `credentials.py` sigue sin versionarse.
 
 ---
 
@@ -104,7 +83,7 @@ en esta versión.
 **Objetivo:** ver en el dashboard qué está consumiendo el equipo que corre
 el backend.
 
-**Estado (2026-12-04): implementado en código, pendiente verificación en vivo.**
+**Estado (2026-12-04): verificado en vivo.**
 
 Implementado:
 
@@ -120,11 +99,12 @@ Implementado:
 - Panel en frontend con barras y listado de respaldos/auditoría.
 - Acción manual de respaldo verificado (`POST /api/v1/admin/respaldos`).
 
-**Pendiente para cerrar:**
+**Verificación realizada:**
 
-- Verificar en vivo tras reiniciar el servicio.
-- Confirmar que `psutil` esté instalado en el Python global del servicio NSSM
-  (`pip install -r backend/requirements.txt` en ese entorno).
+- `psutil` instalado en el Python global del servicio NSSM.
+- `/api/v1/admin/sistema` y `/ws/sistema` responden autenticados y el panel
+  muestra CPU, RAM, disco, red, uptime, estado de SQLite y respaldos.
+- Respaldo manual verificado y auditoría visible en el panel.
 
 ---
 
@@ -132,7 +112,7 @@ Implementado:
 
 **Objetivo:** registrar y graficar la temperatura del chip.
 
-**Estado (2026-12-04): implementado en código, pendiente verificación en vivo.**
+**Estado (2026-12-04): verificado en vivo.**
 
 Decisión tomada:
 
@@ -152,13 +132,13 @@ Implementado:
   (`MAPA_HISTORIAL.t_chip = "t_chip"`).
 - Docs: README, ARQUITECTURA y firmware README actualizados.
 
-**Pendiente para cerrar:**
+**Verificación realizada:**
 
-- Flashear firmware al ESP32 (bloqueado por modo boot; ver punto 5).
-- Reiniciar backend para que cargue el código nuevo con `t_chip`.
-- Confirmar que `/api/v1/actual` y `/ws/clima` traen `t_chip` con valor real.
-- Confirmar que la tarjeta grafica histórico y que la columna se llena en
-  SQLite.
+- Firmware de producción flasheado en el ESP32 y publicando `t_chip`.
+- Backend reiniciado; `/api/v1/actual` y `/ws/clima` exponen `t_chip` con
+  valor real.
+- La tarjeta grafica el histórico y la columna `mediciones.t_chip` se llena
+  en SQLite.
 
 ---
 
