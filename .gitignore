@@ -28,6 +28,15 @@ wifi_redes.h
 # --- Editores/IDE ---
 .vscode/
 
+# --- KiCad: archivos locales y bloqueos ---
+*.lck
+~*.lck
+*.kicad_prl
+
+# --- KiCad: reportes y netlist generados (se regeneran con kicad-cli) ---
+*.rpt
+*.net
+
 # --- Sistema operativo ---
 Thumbs.db
 .DS_Store

@@ -1,0 +1,16 @@
+{
+  "meta": {
+    "filename": "garita.kicad_pro",
+    "version": 1
+  },
+  "sheets": [
+    [
+      "dd0fdeb3-1132-4384-bee5-d42b51da9710",
+      "Root"
+    ]
+  ],
+  "libraries": {
+    "pinned_footprint_libs": [],
+    "pinned_symbol_libs": []
+  }
+}

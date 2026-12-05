@@ -1,0 +1,224 @@
+{
+  "parametros": {
+    "caja_gateway": {
+      "largo": 200.0,
+      "alto": 120.0,
+      "prof": 75.0,
+      "pared": 5.0
+    },
+    "caja_garita": {
+      "largo": 150.0,
+      "alto": 100.0,
+      "prof": 70.0,
+      "pared": 5.0
+    },
+    "pcb_gateway": {
+      "w": 160.0,
+      "h": 100.0,
+      "holes": [
+        [
+          6.0,
+          6.0
+        ],
+        [
+          154.0,
+          6.0
+        ],
+        [
+          6.0,
+          94.0
+        ],
+        [
+          154.0,
+          94.0
+        ]
+      ],
+      "conn": {
+        "J1": [
+          14.0,
+          14.0,
+          "Borna 5 V"
+        ],
+        "J2": [
+          132.0,
+          90.0,
+          "Enlace Nano"
+        ],
+        "J3": [
+          140.0,
+          62.0,
+          "I2C aux"
+        ],
+        "U1": [
+          112.0,
+          52.0,
+          "ESP32"
+        ]
+      }
+    },
+    "pcb_garita": {
+      "w": 120.0,
+      "h": 80.0,
+      "holes": [
+        [
+          6.0,
+          6.0
+        ],
+        [
+          114.0,
+          6.0
+        ],
+        [
+          6.0,
+          74.0
+        ],
+        [
+          114.0,
+          74.0
+        ]
+      ],
+      "conn": {
+        "J1": [
+          14.0,
+          10.0,
+          "Enlace"
+        ],
+        "J2": [
+          40.0,
+          10.0,
+          "DHT22"
+        ],
+        "J3": [
+          62.0,
+          10.0,
+          "BMP180"
+        ],
+        "J4": [
+          86.0,
+          10.0,
+          "BH1750"
+        ],
+        "U1": [
+          78.74,
+          36.83,
+          "Nano"
+        ]
+      }
+    },
+    "garita": {
+      "plato_d": 160.0,
+      "plato_t": 3.0,
+      "plato_hueco_d": 42.0,
+      "plato_labio_h": 9.0,
+      "plato_collar_h": 8.0,
+      "n_platos": 7,
+      "paso": 12.0,
+      "separador_9": 9.0,
+      "varilla_r": 65.0,
+      "varilla_d": 3.4,
+      "tapa_d": 170.0,
+      "tapa_t": 4.0,
+      "tapa_labio_h": 6.0,
+      "camara_od": 41.6,
+      "camara_id": 38.0,
+      "camara_h": 77.0,
+      "camara_base_z": 3.0,
+      "brida_d": 60.0
+    },
+    "domo": {
+      "base_d": 76.0,
+      "base_h": 26.0,
+      "pared": 5.0,
+      "ventana_d": 60.0,
+      "ventana_t": 3.0,
+      "aro_h": 6.0,
+      "gland": "PG7",
+      "gland_d": 12.5,
+      "tornillo_aro": 3.4
+    },
+    "torre": {
+      "tubo": 20.0,
+      "pared": 3.0,
+      "alto": 100.0,
+      "placa": 60.0,
+      "placa_t": 12.0,
+      "tornillo": 4.5,
+      "paso_tornillo": 40.0
+    },
+    "bandeja_gateway": {
+      "w": 180.0,
+      "h": 100.0,
+      "t": 4.0,
+      "pie": 3.0,
+      "separador": 10.0
+    },
+    "bandeja_garita": {
+      "w": 136.0,
+      "h": 86.0,
+      "t": 4.0,
+      "pie": 3.0,
+      "separador": 10.0
+    },
+    "mastil": {
+      "diametro": 40.0,
+      "altura": 2000.0,
+      "altura_garita": 1500.0,
+      "abrazaderas": 2
+    }
+  },
+  "glándulas": {
+    "gateway": [
+      {
+        "x": 34.0,
+        "y": 37.5,
+        "d": 12.5,
+        "tipo": "PG7",
+        "uso": "Alimentación 5 V"
+      },
+      {
+        "x": 152.0,
+        "y": 37.5,
+        "d": 15.2,
+        "tipo": "PG9",
+        "uso": "Enlace a garita"
+      },
+      {
+        "x": 176.0,
+        "y": 37.5,
+        "d": 12.5,
+        "tipo": "PG7",
+        "uso": "I2C auxiliar (opcional)"
+      }
+    ],
+    "garita": [
+      {
+        "x": 29.0,
+        "y": 35.0,
+        "d": 15.2,
+        "tipo": "PG9",
+        "uso": "Enlace al gateway"
+      },
+      {
+        "x": 55.0,
+        "y": 35.0,
+        "d": 12.5,
+        "tipo": "PG7",
+        "uso": "DHT22"
+      },
+      {
+        "x": 77.0,
+        "y": 35.0,
+        "d": 12.5,
+        "tipo": "PG7",
+        "uso": "BMP180"
+      },
+      {
+        "x": 101.0,
+        "y": 35.0,
+        "d": 12.5,
+        "tipo": "PG7",
+        "uso": "BH1750 (domo)"
+      }
+    ]
+  }
+}

@@ -1,0 +1,16 @@
+{
+  "meta": {
+    "filename": "gateway.kicad_pro",
+    "version": 1
+  },
+  "sheets": [
+    [
+      "93346dd8-7580-4cb0-af27-5f39e051ae2c",
+      "Root"
+    ]
+  ],
+  "libraries": {
+    "pinned_footprint_libs": [],
+    "pinned_symbol_libs": []
+  }
+}

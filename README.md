@@ -28,6 +28,7 @@ SQLite y la difunde a los navegadores por WebSocket.
 flowchart LR
     BMP["BMP180 I2C"] --> NANO["Arduino Nano<br/>validación de rangos"]
     DHT["DHT22 GPIO 2"] --> NANO
+    BH["BH1750 I2C<br/>lux orientativo"] --> NANO
     NANO -->|"UART 9600 · JSON por línea"| ESP["ESP32<br/>RSSI · NTP · buffer LittleFS<br/>portal cautivo"]
     ESP -->|"MQTT 1883/8883 TLS<br/>estacion/telemetria"| BROKER[("Broker MQTT<br/>en la nube")]
     BROKER --> API["FastAPI<br/>backend/main.py"]
@@ -350,6 +351,22 @@ el botón **Ingresar** de la cabecera:
 Los sketches del Nano y el ESP32, el protocolo serial, el cableado y el
 buffer LittleFS están documentados en [`firmware/README.md`](firmware/README.md).
 
+## Hardware
+
+El soporte físico está documentado en [`hardware/README.md`](hardware/README.md):
+dos placas THT con zócalos, pinout completo, lista de materiales, cajas
+estancas IP65, garita de radiación, domo del BH1750 y verificación previa a
+energizar. La lista de compra consolidada está en
+[`hardware/COMPRAS.md`](hardware/COMPRAS.md).
+
+- `hardware/kicad/`: fuentes y scripts de las placas, ERC/DRC y Gerbers.
+- `hardware/mecanica/`: STL, plantillas de perforación 1:1 y planos.
+- `hardware/fabricacion/`: Gerbers, esquemáticos, plantillas y planos listos
+  para pedir o imprimir.
+
+El hardware **no** incluye sensores de viento ni de lluvia: esos datos son del
+modelo Open-Meteo y así se marcan en todo el pipeline.
+
 ## Estructura
 
 ```text
@@ -381,6 +398,12 @@ estacion_meteorologica/
 │   ├── credentials.h.example   # legacy; ya no lo usa el ESP32
 │   ├── ca_cert.h.example       # plantilla de CA para TLS
 │   └── README.md
+├── hardware/
+│   ├── README.md               # BOM, pinout, cajas, montaje y verificación
+│   ├── COMPRAS.md              # lista de materiales a comprar
+│   ├── kicad/                  # fuentes y scripts de las dos placas
+│   ├── mecanica/               # STL, plantillas 1:1 y planos
+│   └── fabricacion/            # Gerbers, esquemáticos, plantillas y planos
 ├── frontend/
 │   ├── index.html
 │   ├── app.js

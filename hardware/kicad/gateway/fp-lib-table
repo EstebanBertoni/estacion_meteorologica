@@ -1,0 +1,6 @@
+(fp_lib_table
+	(version 7)
+	(lib (name "estacion") (type "KiCad")
+		(uri "${KIPRJMOD}/../estacion.pretty")
+		(options "") (descr "Huellas propias de la estacion"))
+)

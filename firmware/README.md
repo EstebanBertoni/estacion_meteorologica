@@ -113,9 +113,17 @@ repositorio**.
 
 | Nano | ESP32 | Nota |
 |---|---|---|
-| TX (pin 1) | RX2 = GPIO 16 | Cruzado: TX de uno → RX del otro |
-| RX (pin 0) | TX2 = GPIO 17 | |
+| TX (D1, pin físico 1) | RX2 = GPIO 16 | Cruzado: TX de uno → RX del otro |
+| RX (D0, pin físico 2) | TX2 = GPIO 17 | |
 | GND | GND | **Obligatorio**: referencia común |
+
+En las placas de `hardware/` el enlace va por un cable JST de 5 hilos que
+además lleva +5 V y un segundo GND; el cruce TX/RX y el divisor 10 kΩ/20 kΩ
+son los mismos. Ver [`../hardware/README.md`](../hardware/README.md) §4.1.
+
+> Al programar el Nano por USB con el enlace puesto, **desconectar J1 o apagar
+> la fuente del gateway**: varios clones no tienen diodo de bloqueo en el pin
+> 5V y el USB puede realimentar la fuente.
 
 - BMP180: I2C (SDA/SCL a A4/A5 del Nano), alimentación 3.3/5 V según módulo
 - BH1750: comparte I2C (A4/A5), dirección `0x23` con ADDR a GND y `0x5C`

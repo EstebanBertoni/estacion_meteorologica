@@ -12,10 +12,12 @@ flowchart TB
     subgraph Campo["Campo (cualquier red con Internet)"]
         BMP["BMP180 I2C"]
         DHT["DHT22 GPIO 2"]
+        BH["BH1750 I2C<br/>lux orientativo"]
         NANO["Arduino Nano<br/>lee y valida rangos físicos"]
         ESP["ESP32<br/>puente serial→MQTT,<br/>RSSI, NTP, buffer LittleFS,<br/>portal cautivo"]
         BMP --> NANO
         DHT --> NANO
+        BH --> NANO
         NANO -->|"UART 9600 · JSON<br/>por línea"| ESP
     end
 
@@ -44,6 +46,10 @@ flowchart TB
     BACKEND -->|"WebSocket /ws/clima"| DASH
     BACKEND -->|"REST /api/v1/*"| DASH
 ```
+
+El detalle eléctrico y mecánico (dos placas THT, pinout, BOM, cajas IP65,
+garita de radiación y domo del BH1750) está en
+[`../hardware/README.md`](../hardware/README.md).
 
 ### Responsabilidades por archivo
 
