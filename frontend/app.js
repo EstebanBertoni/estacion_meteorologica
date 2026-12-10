@@ -215,6 +215,11 @@ const elementos = new Map();
 let socket = null;
 let ultimoDatoMs = 0;
 
+// Último estado publicado en la cabecera (ONLINE, DATOS DESACTUALIZADOS,
+// OFFLINE, ERROR). Evita reescribir el DOM y reiniciar el aviso L.O.S
+// cuando la revisión periódica repite el mismo estado.
+let estadoConexion = null;
+
 // Último payload recibido por WebSocket y últimas filas del histórico.
 let ultimoDatos = {};
 let ultimasFilas = [];
@@ -876,6 +881,54 @@ function establecerEstado(estado) {
     dot.classList.remove("connected", "stale");
     if (estado === "ONLINE") dot.classList.add("connected");
     if (estado === "DATOS DESACTUALIZADOS") dot.classList.add("stale");
+
+    actualizarAvisoLOS(estado);
+}
+
+// Aviso animado "L.O.S" (Loss of Signal). No bloquea la interacción:
+// el dashboard sigue visible detrás y el estado real está en la
+// cabecera. Los textos acompañan al estado existente.
+const TEXTOS_LOS = {
+    "DATOS DESACTUALIZADOS": [
+        "Sin señal de la estación",
+        "Última medición hace más de 30 s.",
+    ],
+    "OFFLINE": [
+        "Señal perdida",
+        "Sin conexión con el servidor. Reintentando…",
+    ],
+    "ERROR": [
+        "Error de enlace",
+        "No se pudo mantener la conexión. Reintentando…",
+    ],
+};
+
+function actualizarAvisoLOS(estado) {
+    const aviso = document.getElementById("los");
+    if (!aviso) return;
+
+    // Sin cambio real: no reescribir ni reiniciar animaciones.
+    if (estado === estadoConexion) return;
+    estadoConexion = estado;
+
+    if (estado === "ONLINE") {
+        aviso.hidden = true;
+        return;
+    }
+
+    const texto = TEXTOS_LOS[estado] || TEXTOS_LOS.OFFLINE;
+    const titulo = document.getElementById("losEstado");
+    const detalle = document.getElementById("losDetalle");
+
+    if (titulo) titulo.textContent = texto[0];
+    if (detalle) detalle.textContent = texto[1];
+
+    aviso.dataset.modo =
+        estado === "DATOS DESACTUALIZADOS" ? "stale" : "offline";
+
+    // Al pasar de oculto a visible la animación de entrada se reinicia
+    // sola; si ya estaba visible solo se actualizan color y textos.
+    aviso.hidden = false;
 }
 
 function revisarEstado() {
