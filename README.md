@@ -249,6 +249,24 @@ La salida y la puesta del sol son **modelo**, no una medición instrumental.
 `h_solar` y `med-solar` son cálculos astronómicos locales y no deben
 interpretarse como una medición de irradiancia.
 
+## Estado de conexión y aviso L.O.S
+
+El dashboard traduce el enlace con el backend a cuatro estados visibles en
+la cabecera:
+
+| Estado | Significado |
+|---|---|
+| `ONLINE` | WebSocket abierto y datos frescos (últimos 30 s). |
+| `DATOS DESACTUALIZADOS` | WebSocket abierto, pero sin mediciones nuevas por más de 30 s. |
+| `OFFLINE` | WebSocket cerrado; se reintenta la conexión cada 3 s. |
+| `ERROR` | Falla del enlace antes de que se cierre. |
+
+Cuando el estado no es `ONLINE`, aparece un aviso flotante **L.O.S** (*Loss
+of Signal*): rojo para `OFFLINE`/`ERROR` y ámbar para datos desactualizados.
+El aviso no bloquea la interacción y respeta `prefers-reduced-motion` (queda
+estático, sin ondas, latido ni parpadeo). Es solo visual: no altera los datos
+ni sus etiquetas de procedencia.
+
 ## API HTTP y WebSocket
 
 | Endpoint | Descripción |

@@ -10,6 +10,21 @@
   <link rel="icon" type="image/svg+xml" href="/frontend/assets/cloud-sun.svg">
 </head>
 <body>
+  <div class="los" id="los" data-modo="offline" role="status" aria-live="polite" aria-atomic="true" hidden>
+    <div class="los-tarjeta">
+      <div class="los-radar" aria-hidden="true">
+        <span class="los-anillo"></span>
+        <span class="los-anillo los-anillo-2"></span>
+        <span class="los-nucleo"></span>
+      </div>
+      <div class="los-texto">
+        <span class="los-sigla" aria-hidden="true">L.O.S</span>
+        <span class="los-estado" id="losEstado">Señal perdida</span>
+        <span class="los-detalle" id="losDetalle">Sin conexión con el servidor. Reintentando…</span>
+      </div>
+    </div>
+  </div>
+
   <div class="selector-tema" id="selectorTema" role="group" aria-label="Tema de color">
     <button type="button" class="opcion-tema" id="temaClaro" data-tema="light" aria-pressed="false">
       <span class="icono-tema" aria-hidden="true">☀️</span>
