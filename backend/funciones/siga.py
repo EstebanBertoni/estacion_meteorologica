@@ -47,8 +47,9 @@ ESTACION_FUENTE = "SIGA-INTA (EEA Rafaela)"
 
 # Si el último registro de la estación tiene más antigüedad que esto, se
 # considera que el SIGA tampoco está entregando datos actuales y se pasa
-# al siguiente nivel de la jerarquía (Open-Meteo).
-MAX_EDAD_DATO_S = 2 * 60 * 60
+# al siguiente nivel de la jerarquía (Open-Meteo). Ventana amplia para
+# priorizar la medición real INTA sobre el modelo cuando hay demoras.
+MAX_EDAD_DATO_S = 12 * 60 * 60
 
 # Encabezados de la serie: no se publica viento, pero sí lluvia acumulada
 # del día (``precDiaCrono``). La diferencia entre dos registros separados

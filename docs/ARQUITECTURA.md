@@ -186,7 +186,7 @@ sigue este orden obligatorio:
    Playwright) y aporta temperatura, humedad y precipitación. No publica
    viento ni presión para esta estación.
 3. **Open-Meteo** (modelo). Solo se usa si el SIGA falla o si su último
-   registro tiene más de 2 h.
+   registro tiene más de 12 h.
 
 Mientras la estación está caída, la consulta al respaldo se repite **cada
 1 hora** (`FALLO_CONSULTA_S`). El chequeo del silencio MQTT corre cada 10 s
