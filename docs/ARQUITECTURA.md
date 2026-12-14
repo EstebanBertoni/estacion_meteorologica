@@ -27,12 +27,14 @@ flowchart TB
 
     subgraph Servidor["Backend (también puede estar en otra red)"]
         BACKEND["FastAPI · backend/main.py"]
+        SIGA["SIGA-INTA<br/>Rafaela A872862"]
         OM["Open-Meteo<br/>modelo numérico"]
         QUEUE["asyncio.Queue"]
         ALERTA["Alertas<br/>log + sonido + 'alertas'"]
         DB[("SQLite<br/>estacion_meteo.db")]
         BROKER --> BACKEND
-        OM -->|"viento, lluvia, fallback"| BACKEND
+        SIGA -->|"2.º respaldo: temp, humedad, lluvia"| BACKEND
+        OM -->|"viento, lluvia, 3.er respaldo"| BACKEND
         BACKEND --> QUEUE
         BACKEND --> ALERTA
         QUEUE --> DB
@@ -58,6 +60,7 @@ garita de radiación y domo del BH1750) está en
 | `backend/main.py` | Configuración, callbacks MQTT, cola asyncio, endpoints, tareas periódicas, derivadas y estado global. | Loop principal de asyncio + un hilo daemon para paho-mqtt. |
 | `backend/funciones/database.py` | DDL de `mediciones` y `referencia_openmeteo`, migraciones, inserción y consultas. | Llamado desde el loop y desde `asyncio.to_thread`. |
 | `backend/funciones/openmeteo.py` | Cliente del modelo; normaliza estado actual y calcula `prob_lluvia` del día. | Tarea `tarea_referencia()`. |
+| `backend/funciones/siga.py` | Cliente de la API pública del SIGA; estación Rafaela `A872862` (temperatura, humedad y lluvia). | Respaldo desde `consultar_respaldo()`, vía `asyncio.to_thread`. |
 | `backend/funciones/consultar_datos.py` | Agregados diarios y del último minuto guardado. | Tarea `tarea_agregados()`, vía `asyncio.to_thread`. |
 | `backend/funciones/alerta.py` | Umbrales, evaluación pura y sonido con cooldown. | Hilo MQTT y hilo de sonido. |
 | `backend/funciones/auth.py` | PBKDF2, sesiones en memoria, rate limiting, cookie y auditoría. | Requests HTTP y handshake de `/ws/sistema`. |
@@ -157,7 +160,7 @@ El firmware publica además `ip_esp32`, `red_ssid`, `bmp_ok`, `dht_ok` y
 tampoco alteran el cálculo de la procedencia. `lux` sí se persiste y alimenta
 la tarjeta **Luz** del dashboard.
 
-## 4. Procedencia, modelo y fallback
+## 4. Procedencia, modelo y respaldo
 
 Open-Meteo es **salida de modelo numérico interpolada** a las coordenadas de
 la estación, no una medición instrumental. Se consulta cada 900 s y se guarda
@@ -165,29 +168,62 @@ en `referencia_openmeteo`. El estado expone:
 
 | Campo | Valor |
 |---|---|
-| `fuente_sensores` | `"estacion"` u `"open-meteo (fallback)"`. |
-| `fuente_viento` / `fuente_lluvia` | `"open-meteo (modelo)"`. |
-| `vel_viento`, `raf_viento`, `viento_direccion`, `lluvia_mm_h` | Modelo actual. |
+| `fuente_sensores` | `"estacion"`, `"SIGA-INTA (fallback)"` u `"open-meteo (fallback)"`. |
+| `fuente_viento` / `fuente_lluvia` | `"open-meteo (modelo)"` o `"SIGA-INTA (EEA Rafaela)"` según la fuente. |
+| `vel_viento`, `raf_viento`, `viento_direccion`, `lluvia_mm_h` | Viento del modelo; lluvia del SIGA o del modelo. |
 | `prob_lluvia` | Máxima probabilidad horaria del día local, desde `hourly`. |
 
-Si no llega ninguna medición válida durante 60 s, `tarea_fallback_sensores`:
+### Jerarquía de respaldo
 
-1. Refresca Open-Meteo (si la referencia tiene menos de 300 s, la reutiliza).
-2. Construye un payload con temperatura/humedad/presión del modelo.
-3. Lo marca `fuente_sensores = "open-meteo (fallback)"`.
-4. Lo inyecta en la misma cola MQTT→SQLite→WebSocket.
+Si no llega ninguna medición válida durante 60 s, `tarea_fallback_sensores`
+sigue este orden obligatorio:
 
-El **chequeo** del silencio MQTT corre cada 10 s (`FALLBACK_CHEQUEO_S`), de
-modo que la detección no depende de la fase de un ciclo largo. La
-**publicación** mantiene una cadencia de 60 s (`FALLBACK_INTERVALO_S`) para no
-generar una fila nueva por chequeo. Si todavía no hay referencia del modelo,
-se reintenta en el siguiente ciclo de publicación.
+1. **Estación física** (MQTT en vivo). Es la única fuente que se considera
+   medición local.
+2. **SIGA-INTA**, estación automática **Rafaela - EEA Rafaela**
+   (`idInterno A872862`, Rafaela, Santa Fe, `-31,1999 / -61,5001`). El
+   módulo `backend/funciones/siga.py` usa la API pública del SIGA (sin
+   Playwright) y aporta temperatura, humedad y precipitación. No publica
+   viento ni presión para esta estación.
+3. **Open-Meteo** (modelo). Solo se usa si el SIGA falla o si su último
+   registro tiene más de 2 h.
+
+Mientras la estación está caída, la consulta al respaldo se repite **cada
+1 hora** (`FALLO_CONSULTA_S`). El chequeo del silencio MQTT corre cada 10 s
+(`FALLBACK_CHEQUEO_S`), de modo que la caída se detecta sin esperar el ciclo
+horario.
+
+Cuando el SIGA responde, el payload se marca
+`fuente_sensores = "SIGA-INTA (fallback)"`; el viento se conserva del modelo
+con su propia procedencia y la presión queda `NULL` (no se inventa). Si el
+SIGA no responde, se refresca Open-Meteo y el payload se marca
+`fuente_sensores = "open-meteo (fallback)"`. En ambos casos se inyecta en la
+misma cola MQTT→SQLite→WebSocket.
+
+### Ventana de recuperación
 
 Al volver una telemetría real, `on_message` pone
-`fuente_sensores = "estacion"`, reinicia `ultimo_mqtt_ms` y limpia
-`ultimo_fallback_ms` para que el próximo silencio active el fallback sin
-esperar la cadencia anterior. Las filas de fallback quedan en el histórico
-perfectamente distinguidas.
+`fuente_sensores = "estacion"`, actualiza `ultimo_mqtt_ms` y abre una
+**ventana de estabilización**:
+
+- controles cada **15 minutos** (`RECUPERACION_CHEQUEO_S`);
+- duración total de **2 horas** (`RECUPERACION_DURACION_S`);
+- si no hay interrupciones en ese lapso, el estado vuelve a `"en_linea"`
+  (tiempo real);
+- si la estación se corta, se cancela la ventana y se retoma la consulta
+  horaria al respaldo.
+
+El estado se expone en `/health` como `estado_estacion` (`en_linea`,
+`recuperacion`, `sin_estacion`) y `recuperacion_restante_s`.
+
+### Bitácora
+
+Todos los eventos —caída, consultas al SIGA y a Open-Meteo, valores,
+errores, publicaciones de respaldo, reconexión, controles de 15 min y vuelta
+al tiempo real— se escriben en `backend/logs/bitacora_estacion.txt`
+(UTF-8, rotación a `.1` al superar 2 MB). La carpeta está en `.gitignore`.
+Las filas de respaldo quedan en el histórico perfectamente distinguidas y
+`consultar_datos()` las excluye de los agregados locales.
 
 ## 5. Agregados diarios
 
@@ -209,11 +245,12 @@ natural UTC** (00–59 s). Al cerrar el minuto, `tarea_cierre_minutos()` escribe
 (`~1.440 filas/día` en vez de `~28.800`). `prom_temp` / `prom_hum` leen esa
 fila; no se calculan en Python ni sobre una hora rodante.
 
-Las filas con `fuente_sensores = "open-meteo (fallback)"` se persisten con su
-procedencia, pero `consultar_datos()` las excluye (`fuente_sensores = 'estacion'
-OR IS NULL`) de mínimos, máximos y promedios: el modelo no se disfraza de
-medición local. Las alertas, en cambio, se evalúan sobre la lectura
-instantánea, no sobre el promedio del minuto.
+Las filas con `fuente_sensores` de respaldo (`"SIGA-INTA (fallback)"` u
+`"open-meteo (fallback)"`) se persisten con su procedencia, pero
+`consultar_datos()` las excluye (`fuente_sensores = 'estacion'
+OR IS NULL`) de mínimos, máximos y promedios: ni el SIGA ni el modelo se
+disfrazan de medición local. Las alertas, en cambio, se evalúan sobre la
+lectura instantánea, no sobre el promedio del minuto.
 
 Los agregados se guardan en `agregados_actuales` y se reinyectan en
 `latest_data` cuando llega MQTT, una referencia o un fallback. Eso evita que
@@ -333,12 +370,12 @@ erDiagram
 | Tarea | Tipo | Ciclo | Detalle |
 |---|---|---|---|
 | `start_mqtt_loop()` | Hilo daemon | `connect` + `subscribe` + `loop_forever()` | Reintenta cada 5 s; suscripción en `on_connect`. |
-| `on_message()` | Hilo paho | Por mensaje | Valida, deriva, actualiza `latest_data` y encola. |
+| `on_message()` | Hilo paho | Por mensaje | Valida, deriva, actualiza `latest_data`, gestiona la reconexión y encola. |
 | `process_mqtt_queue()` | asyncio task | `await queue.get()` | Hace broadcast de `dict(latest_data)` y acumula la lectura en su minuto. |
 | `tarea_cierre_minutos()` | asyncio task | 2 s iniciales, luego 2 s | Cierra minutos naturales y escribe 1 fila promediada por minuto y fuente. |
 | `tarea_referencia()` | asyncio task | 5 s iniciales, luego 900 s | Consulta Open-Meteo, inserta referencia, actualiza viento/lluvia y alertas. |
 | `tarea_agregados()` | asyncio task | 5 s iniciales, luego 15 s | Recalcula agregados con `asyncio.to_thread` y hace broadcast. |
-| `tarea_fallback_sensores()` | asyncio task | Chequeo cada 10 s, publicación cada 60 s | Publica datos del modelo si no hay MQTT válido. |
+| `tarea_fallback_sensores()` | asyncio task | Chequeo cada 10 s; respaldo cada 1 h; recuperación cada 15 min | Jerarquía estación → SIGA (A872862) → Open-Meteo, con bitácora y ventana de 2 h. |
 | `tarea_respaldo()` | asyncio task | 20 s iniciales, luego 6 h | Copia consistente de SQLite con `to_thread`, verifica integridad y rota las copias. |
 | `/ws/sistema` | WebSocket admin | Cada 3 s por cliente conectado | Snapshot de `psutil` y estado de SQLite; valida la cookie de sesión antes de enviar. |
 | WebSocket del navegador | JS en el cliente | Reconexión con `setTimeout` de 3 s | Indicador "Desconectado / Conectando / En vivo / Reconectando". |
@@ -369,7 +406,7 @@ Ver la [guía de validación](https://github.com/EstebanBertoni/estacion_meteoro
 | Persistencia | Se guarda 1 fila promediada por minuto natural y fuente, con `ts_adquisicion` = inicio del minuto. | Resuelto. |
 | Doble backend | Dos instancias escribiendo generan filas duplicadas (887 grupos / 2716 filas el 28/11). | Resuelto: una sola instancia en 8000; 502 duplicados exactos eliminados y 2214 lecturas válidas restauradas desde backup. |
 | Agregados que desaparecen | El WebSocket difundía el payload MQTT crudo. | Resuelto: se difunde `dict(latest_data)`. |
-| Sin telemetría | Fallback de Open-Meteo marcado como tal. | Probado con la placa apagada (28/11/2026): entrada y retorno automáticos. |
+| Sin telemetría | Respaldo jerárquico: SIGA-INTA Rafaela → Open-Meteo, marcado por procedencia y registrado en la bitácora `.txt`. | Implementado y probado con la estación ausente (SIGA real desactualizado → Open-Meteo); falta prueba de campo de la reconexión real. |
 | SQLite en asyncio | Consultas, cierre de minutos e inserción usan `to_thread`. | Aceptable para el volumen actual. |
 | Sin respaldo | La base era un único archivo sin copias propias. | Resuelto: copia cada 6 h con API de SQLite, `integrity_check` y retención de 8 copias; estado en `/health`. |
 | Alertas invisibles | El backend calculaba y sonaba las alertas, pero el dashboard no las mostraba. | Resuelto: banner accesible con `datos.alertas`, cierre manual y reapertura al cambiar la lista. |

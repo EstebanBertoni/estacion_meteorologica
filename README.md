@@ -138,9 +138,12 @@ Las demás constantes están al inicio de `backend/main.py`:
 | `LATITUD_ESTACION` / `LONGITUD_ESTACION` | `-31.2262` / `-61.4903` | Punto de interpolación de Open-Meteo (Rafaela, Santa Fe). |
 | `INTERVALO_REFERENCIA_S` | `900` | Consulta al modelo. |
 | `INTERVALO_AGREGADOS_S` | `15` | Recálculo de agregados diarios. |
-| `FALLBACK_SENSOR_S` | `60.0` | Tiempo sin telemetría válida antes de usar el modelo. |
+| `FALLBACK_SENSOR_S` | `60.0` | Tiempo sin telemetría válida antes de activar el respaldo. |
 | `FALLBACK_CHEQUEO_S` | `10.0` | Frecuencia con que se chequea el silencio MQTT. |
-| `FALLBACK_INTERVALO_S` | `60.0` | Cadencia de publicación del fallback en la base y el WebSocket. |
+| `FALLO_CONSULTA_S` | `3600` | Consulta al respaldo (SIGA → Open-Meteo) mientras no hay estación: 1 hora. |
+| `RECUPERACION_CHEQUEO_S` | `900` | Control de estabilidad tras reconectar: cada 15 minutos. |
+| `RECUPERACION_DURACION_S` | `7200` | Ventana de estabilización antes de volver al tiempo real: 2 horas. |
+| `BITACORA_RUTA` | `backend/logs/bitacora_estacion.txt` | Bitácora en texto plano de todo lo que hace la estación. |
 | `INTERVALO_RECONEXION_MQTT` | `5` | Reintento de conexión al broker. |
 | `INTERVALO_RESPALDO_S` | `21600` | Cada cuánto se copia la base (6 h). |
 | `RESPALDOS_A_RETENER` | `8` | Copias que se conservan en `backend/backups/`. |
@@ -172,18 +175,63 @@ orientativa (±5 °C), sube con el Wi-Fi y **no** es temperatura ambiente.
 
 - **Open-Meteo es modelo, no medición instrumental.** Aporta viento
   (`vel_viento`, `raf_viento`, `viento_direccion`), lluvia (`lluvia_mm_h`),
-  probabilidad horaria (`prob_lluvia`) y los valores de fallback.
-- Cada valor viaja con `fuente_viento` / `fuente_lluvia =
-  "open-meteo (modelo)"`, y se guarda en `referencia_openmeteo`, tabla
-  separada de `mediciones`.
-- Si no llega telemetría válida durante 60 s, `tarea_fallback_sensores`
-  reemplaza temperatura, humedad y presión por valores del modelo y marca
-  `fuente_sensores = "open-meteo (fallback)"`. El silencio se chequea cada
-  10 s (la detección puede demorar hasta ese lapso además del umbral), pero
-  las filas se publican como máximo cada 60 s. Al volver la estación,
-  `on_message` restaura `"estacion"` y reinicia el temporizador.
-- Los registros de fallback entran al mismo pipeline y se persisten en
-  `mediciones`, pero son identificables por su procedencia.
+  probabilidad horaria (`prob_lluvia`) y, como último recurso, los valores
+  de respaldo.
+- Cada valor viaja con `fuente_viento` / `fuente_lluvia` explícita:
+  `"open-meteo (modelo)"` para el modelo y `"SIGA-INTA (EEA Rafaela)"` para
+  la lluvia cuando el respaldo usa el SIGA. La referencia del modelo se
+  guarda en `referencia_openmeteo`, tabla separada de `mediciones`.
+- **Jerarquía de respaldo** cuando la estación física no entrega
+  telemetría válida durante 60 s:
+  1. **Estación física** (MQTT en vivo), siempre primero.
+  2. **SIGA-INTA**, estación automática **Rafaela - EEA Rafaela**
+     (`A872862`, localidad Rafaela, provincia Santa Fe, latitud
+     `-31,1999`, longitud `-61,5001`). Aporta temperatura, humedad y
+     precipitación; no publica viento ni presión para esta estación.
+  3. **Open-Meteo**, solo si el SIGA no responde o su último registro
+     tiene más de 2 h.
+- Mientras la estación está caída, la consulta al respaldo se hace **cada
+  1 hora** (`FALLO_CONSULTA_S`). El silencio MQTT se chequea cada 10 s
+  (`FALLBACK_CHEQUEO_S`) para detectar la caída sin demora.
+- Los datos del SIGA se marcan `fuente_sensores = "SIGA-INTA (fallback)"`
+  y los de Open-Meteo `fuente_sensores = "open-meteo (fallback)"`. El
+  viento del modelo se conserva con su propia procedencia porque el SIGA
+  de Rafaela no mide viento.
+- **Al volver la estación** se abre una ventana de estabilización:
+  controles cada 15 min (`RECUPERACION_CHEQUEO_S`) durante 2 h
+  (`RECUPERACION_DURACION_S`). Si no hay interrupciones en ese lapso, se
+  vuelve al tiempo real; si se corta, se reinicia la espera y se retoma la
+  consulta horaria al respaldo.
+- Los registros de respaldo entran al mismo pipeline y se persisten en
+  `mediciones`, pero son identificables por su procedencia y no se mezclan
+  con los agregados de la estación (`consultar_datos.py` los excluye).
+
+Implementación: `backend/funciones/siga.py` (API pública del SIGA, sin
+scraping ni Playwright) y `tarea_fallback_sensores()` en
+`backend/main.py`.
+
+### Bitácora en texto plano
+
+Todo lo que hace la estación se registra en:
+
+```
+backend/logs/bitacora_estacion.txt
+```
+
+El archivo usa UTF-8, una línea por evento y rota a `.1` al superar 2 MB.
+La carpeta `logs/` está en `.gitignore`. Se registran, entre otros:
+
+- inicio y detención del backend, y conexión/desconexión con el broker;
+- primera telemetría y pérdida de la estación física;
+- cada consulta al SIGA y a Open-Meteo, con valores, procedencia y error;
+- cada publicación de respaldo en el dashboard y la base;
+- reconexión, controles cada 15 min, interrupciones y vuelta al tiempo real.
+
+Ejemplo de línea:
+
+```
+2026-12-13 23:15:02 [SIGA] OK · A872862 · temp 20.7 °C · hum 99 % · lluvia 0.0 mm · obs 2026-12-13T22:40:00+00:00
+```
 
 ## Alertas
 
@@ -296,6 +344,8 @@ Ejemplo de `/health`:
   "alertas_activas": 0,
   "fuente_sensores": "estacion",
   "usando_fallback": false,
+  "estado_estacion": "en_linea",
+  "recuperacion_restante_s": null,
   "respaldo": {
     "cuando": "2026-11-28T07:00:20+00:00",
     "archivo": "estacion_meteo_20261128_070020_123456Z.db",
@@ -397,6 +447,7 @@ estacion_meteorologica/
 │   └── funciones/
 │       ├── database.py         # Esquema, inserción, consultas y respaldos
 │       ├── openmeteo.py        # Cliente del modelo + prob_lluvia
+│       ├── siga.py             # Respaldo SIGA-INTA (Rafaela A872862)
 │       ├── consultar_datos.py  # Agregados diarios
 │       ├── alerta.py           # Umbrales, cooldown y sonido
 │       ├── auth.py             # PBKDF2, sesiones, rate limit y auditoría
