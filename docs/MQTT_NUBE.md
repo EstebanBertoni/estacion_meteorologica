@@ -151,7 +151,7 @@ buzón funciona.
 | No conecta | Host mal copiado, puerto `1883` o TLS apagado. |
 | `/health` sigue local | Falta reiniciar `EstacionBackend` con permisos de administrador. |
 | No llegan datos | Backend y ESP32 no usan el mismo host o el mismo tópico. |
-| `/health` dice `mqtt: conectado` pero sigue `open-meteo (fallback)` | El backend está bien; el ESP32 no publica. Enviar `estado` por serie y verificar broker, TLS y que reciba datos del Nano (`[BUFFER] Encolado`). |
+| `/health` dice `mqtt: conectado` pero la fuente sigue en `SIGA-INTA (fallback)` u `open-meteo (fallback)` | El backend está bien; el ESP32 no publica. Enviar `estado` por serie y verificar broker, TLS y que reciba datos del Nano (`[BUFFER] Encolado`). |
 | Aparece cobro | `Spend Limit` quedó mayor que 0. |
 
 EMQX apaga un deployment sin clientes conectados durante 30 días. Con la

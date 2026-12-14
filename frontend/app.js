@@ -496,10 +496,11 @@ function actualizarDashboard(datos) {
     // Footer: última medición (timestamp de adquisición o recepción)
     const lastUpdate = document.getElementById("last-update");
     if (lastUpdate && datos.timestamp) {
-        const origen =
-            datos.fuente_sensores === "open-meteo (fallback)"
-                ? " · fallback Open-Meteo"
-                : "";
+        const origenes = {
+            "open-meteo (fallback)": " · fallback Open-Meteo",
+            "SIGA-INTA (fallback)": " · fallback SIGA-INTA",
+        };
+        const origen = origenes[datos.fuente_sensores] || "";
         lastUpdate.textContent = formatearFecha(datos.timestamp) + origen;
     }
 

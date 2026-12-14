@@ -30,7 +30,7 @@ estacion_meteo/
 │  ├─ requirements.txt                     [git]
 │  ├─ test_ingesta.py                      [git]
 │  ├─ backups/                             [local / ignorado] 8 copias .db
-│  ├─ logs/                                [local / ignorado] backend.log + auditoria.log
+│  ├─ logs/                                [local / ignorado] backend.log + auditoria.log + bitacora_estacion.txt
 │  ├─ __pycache__/                         [generado] 3 .pyc
 │  └─ funciones/
 │     ├─ __init__.py                       [git]
@@ -39,6 +39,7 @@ estacion_meteo/
 │     ├─ consultar_datos.py                [git]
 │     ├─ database.py                       [git]
 │     ├─ openmeteo.py                      [git]
+│     ├─ siga.py                           [git]
 │     ├─ sistema.py                        [git]
 │     ├─ sucriber.py                       [git]
 │     ├─ test.py                           [git]

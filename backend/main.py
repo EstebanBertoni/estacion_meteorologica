@@ -5,6 +5,7 @@ import threading
 import time
 from contextlib import asynccontextmanager
 from datetime import datetime, timedelta, timezone
+from pathlib import Path
 
 import paho.mqtt.client as mqtt
 from fastapi import (
@@ -32,6 +33,7 @@ from funciones.database import (
     respaldar_base_datos,
 )
 from funciones.openmeteo import obtener_openmeteo
+from funciones.siga import consultar_siga
 from funciones.consultar_datos import CLAVES_AGREGADOS, consultar_datos
 
 from funciones.alerta import activar_sonido, evaluar_alertas
@@ -122,16 +124,32 @@ INTERVALO_SISTEMA_S = 3.0
 # que llegue una medición nueva).
 INTERVALO_CIERRE_MINUTO_S = 2.0
 
-# Fallback de sensores: si no llega telemetría válida de la estación en
-# FALLBACK_SENSOR_S segundos, se usan valores de Open-Meteo marcados como
-# "open-meteo (fallback)". Al volver la estación se restaura lo local.
+# Respaldo de la estación física. Orden obligatorio:
+#   1.º estación física (MQTT en vivo)
+#   2.º SIGA-INTA, estación automática Rafaela (A872862)
+#   3.º Open-Meteo (modelo)
+# Mientras la estación no responde, la consulta al respaldo se hace cada
+# 1 hora. Al restablecerse la conexión se abre una ventana de
+# estabilización: controles cada 15 min durante 2 h; si no hay cortes en
+# ese lapso, se vuelve al tiempo real.
 FALLBACK_SENSOR_S = 60.0
-# El silencio MQTT se CHEQUEA seguido para que la detección no dependa de la
-# fase de un ciclo largo. La publicación al pipeline mantiene su cadencia de
-# 60 s para no llenar la base de filas duplicadas del modelo.
+# El silencio MQTT se chequea seguido para detectar la caída sin esperar
+# a que termine un ciclo largo.
 FALLBACK_CHEQUEO_S = 10.0
-FALLBACK_INTERVALO_S = 60.0
+# Cadencia de consulta al respaldo mientras la estación está caída.
+FALLO_CONSULTA_S = 60 * 60
+# Ventana de estabilización después de reconectar.
+RECUPERACION_CHEQUEO_S = 15 * 60
+RECUPERACION_DURACION_S = 2 * 60 * 60
+# Si la referencia de Open-Meteo es más vieja que esto, se refresca antes
+# de usarla como último nivel del respaldo.
 FALLBACK_REFERENCIA_MAX_EDAD_S = 300.0
+
+# Bitácora en texto plano: todo lo que hace la estación queda registrado
+# (caídas, consultas al SIGA, respaldo Open-Meteo, reconexión y ventana de
+# estabilización). La carpeta `logs/` está en .gitignore.
+BITACORA_RUTA = Path(__file__).resolve().parent / "logs" / "bitacora_estacion.txt"
+BITACORA_MAX_BYTES = 2 * 1024 * 1024
 
 # Respaldo automático de SQLite. La copia es consistente (API backup),
 # se verifica con PRAGMA integrity_check y se conservan las últimas N.
@@ -243,8 +261,21 @@ agregados_actuales = {}
 ultimo_mqtt_ms = None
 ultima_referencia_ms = None
 usando_fallback = False
-# Momento del último intento de publicar fallback (no de cada chequeo).
-ultimo_fallback_ms = None
+
+# ------------------------------------------------------------
+# Estado de conexión de la estación física y ventana de recuperación.
+#   "en_linea"     -> llega telemetría en vivo; no se consulta respaldo.
+#   "recuperacion" -> volvió la estación; se controla cada 15 min durante 2 h.
+#   "sin_estacion" -> no hay telemetría; respaldo cada 1 hora.
+# El estado se comparte entre el hilo MQTT y la tarea asíncrona.
+# ------------------------------------------------------------
+estado_estacion = "en_linea"
+inicio_recuperacion_ms = None
+ultimo_control_recuperacion_ms = None
+ultimo_intento_fallback_ms = None
+primera_telemetria_registrada = False
+estado_estacion_lock = threading.Lock()
+bitacora_lock = threading.Lock()
 
 # Resultado del último respaldo de SQLite, expuesto en /health.
 ultimo_respaldo = {
@@ -772,6 +803,92 @@ def campos_dia_para_estado(ahora_utc=None):
 # REFERENCIA REGIONAL Y FALLBACK
 # ============================================================
 
+def _hora_local_texto(ahora=None):
+    """Fecha y hora local de la estación para la bitácora."""
+    momento = ahora or datetime.now(timezone.utc)
+    return momento.astimezone(ZONA_LOCAL).strftime("%Y-%m-%d %H:%M:%S")
+
+
+def _horario_local_texto(segundos_desde_ahora):
+    """Hora local futura, para anunciar la próxima consulta."""
+    momento = datetime.now(timezone.utc) + timedelta(seconds=segundos_desde_ahora)
+    return momento.astimezone(ZONA_LOCAL).strftime("%H:%M")
+
+
+def registrar_bitacora(categoria, mensaje):
+    """Agrega una línea a la bitácora `.txt` de la estación.
+
+    La escritura es segura entre hilos y nunca interrumpe la operación:
+    si el disco falla, el error se informa por consola y se continúa.
+    Rota el archivo cuando supera BITACORA_MAX_BYTES (conserva `.1`).
+    """
+    linea = f"{_hora_local_texto()} [{categoria}] {mensaje}"
+
+    try:
+        with bitacora_lock:
+            BITACORA_RUTA.parent.mkdir(parents=True, exist_ok=True)
+
+            if (
+                BITACORA_RUTA.exists()
+                and BITACORA_RUTA.stat().st_size >= BITACORA_MAX_BYTES
+            ):
+                anterior = BITACORA_RUTA.with_name(
+                    BITACORA_RUTA.name + ".1"
+                )
+                try:
+                    if anterior.exists():
+                        anterior.unlink()
+                    BITACORA_RUTA.replace(anterior)
+                except OSError:
+                    pass
+
+            archivo_nuevo = not BITACORA_RUTA.exists()
+
+            with BITACORA_RUTA.open(
+                "a", encoding="utf-8", newline=""
+            ) as archivo:
+                if archivo_nuevo:
+                    archivo.write(
+                        "\ufeffBitácora de la estación meteorológica (Rafaela)\r\n"
+                    )
+                    archivo.write("=" * 60 + "\r\n")
+                archivo.write(linea + "\r\n")
+
+    except OSError as error:
+        print(f"[BITACORA ERROR] {error}: {linea}")
+
+
+def _valor_bitacora(valor, decimales=1):
+    """Formatea un número para la bitácora; None se muestra como s/dato."""
+    if valor is None:
+        return "s/dato"
+    try:
+        return f"{float(valor):.{decimales}f}"
+    except (TypeError, ValueError):
+        return str(valor)
+
+
+def _resumen_siga(datos):
+    return (
+        f"{datos.get('id_interno')} · "
+        f"temp {_valor_bitacora(datos.get('temp_c'))} °C · "
+        f"hum {_valor_bitacora(datos.get('humedad'), 0)} % · "
+        f"lluvia {_valor_bitacora(datos.get('lluvia_mm'))} mm · "
+        f"obs {datos.get('fecha_observacion')}"
+    )
+
+
+def _resumen_openmeteo(datos):
+    return (
+        "modelo · "
+        f"temp {_valor_bitacora(datos.get('temp_c'))} °C · "
+        f"hum {_valor_bitacora(datos.get('humedad'), 0)} % · "
+        f"viento {_valor_bitacora(datos.get('viento_kmh'))} km/h · "
+        f"lluvia {_valor_bitacora(datos.get('lluvia_mm_h'))} mm/h · "
+        f"obs {datos.get('fecha_observacion')}"
+    )
+
+
 def actualizar_referencia(datos: dict) -> None:
     """Guarda en memoria la última respuesta del modelo (Open-Meteo)."""
     global referencia_actual, ultima_referencia_ms
@@ -795,20 +912,31 @@ def actualizar_referencia(datos: dict) -> None:
     ultima_referencia_ms = time.monotonic()
 
 
-def campos_referencia_para_estado() -> dict:
-    """Campos del modelo que se exponen en latest_data / WebSocket."""
-    return {
+def campos_referencia_para_estado(incluir_lluvia=True) -> dict:
+    """Campos del modelo que se exponen en latest_data / WebSocket.
+
+    Durante el respaldo SIGA la lluvia es una medición de su
+    pluviómetro, no del modelo: en ese caso se llama con
+    ``incluir_lluvia=False`` para no pisarla con Open-Meteo.
+    """
+    campos = {
         "vel_viento": referencia_actual["vel_viento"],
         "raf_viento": referencia_actual["raf_viento"],
         "viento_direccion": referencia_actual["viento_direccion"],
-        "lluvia_mm_h": referencia_actual["lluvia_mm_h"],
         "fuente_viento": referencia_actual["fuente"],
-        "fuente_lluvia": referencia_actual["fuente"],
         # Alias con el nombre de columna de SQLite.
         "viento_velocidad": referencia_actual["vel_viento"],
         "viento_rafaga": referencia_actual["raf_viento"],
-        **campos_dia_para_estado(),
     }
+    if incluir_lluvia:
+        campos.update(
+            {
+                "lluvia_mm_h": referencia_actual["lluvia_mm_h"],
+                "fuente_lluvia": referencia_actual["fuente"],
+            }
+        )
+    campos.update(campos_dia_para_estado())
+    return campos
 
 
 def construir_fallback() -> dict | None:
@@ -835,6 +963,57 @@ def construir_fallback() -> dict | None:
     # Sin telemetría local no hay RSSI en vivo: no heredar una calidad vieja.
     datos["calidad"] = None
     datos["fuente_sensores"] = "open-meteo (fallback)"
+    datos["alertas"] = evaluar_alertas(
+        temperatura=datos["t_dht"],
+        viento=datos["vel_viento"],
+        lluvia=datos["lluvia_mm_h"],
+    )
+    return datos
+
+
+def construir_fallback_siga(datos_siga: dict) -> dict:
+    """Arma el estado de reemplazo con la estación SIGA de Rafaela.
+
+    El SIGA aporta temperatura, humedad y precipitación. No publica
+    viento ni presión para esta estación, así que:
+    - el viento se conserva del modelo Open-Meteo, siempre marcado con
+      su procedencia (`fuente_viento = "open-meteo (modelo)"`);
+    - la presión queda en None: no se inventa un valor instrumental.
+
+    La lluvia se marca como SIGA porque proviene de su pluviómetro (o de
+    la serie de registros cuando se puede calcular la última hora).
+    """
+    temp = datos_siga.get("temp_c")
+    humedad = datos_siga.get("humedad")
+    lluvia = datos_siga.get("lluvia_mm")
+
+    datos = construir_datos(
+        t_dht=temp,
+        humedad=humedad,
+        t_bmp=None,
+        presion=None,
+        rssi=None,
+        ts_adquisicion=datos_siga.get("fecha_observacion"),
+    )
+
+    datos.update(
+        {
+            "vel_viento": referencia_actual["vel_viento"],
+            "raf_viento": referencia_actual["raf_viento"],
+            "viento_direccion": referencia_actual["viento_direccion"],
+            "fuente_viento": referencia_actual["fuente"],
+            "viento_velocidad": referencia_actual["vel_viento"],
+            "viento_rafaga": referencia_actual["raf_viento"],
+            "lluvia_mm_h": lluvia,
+            "fuente_lluvia": (
+                datos_siga.get("fuente") if lluvia is not None else None
+            ),
+            **campos_dia_para_estado(),
+        }
+    )
+    datos.update(agregados_actuales)
+    datos["calidad"] = None
+    datos["fuente_sensores"] = "SIGA-INTA (fallback)"
     datos["alertas"] = evaluar_alertas(
         temperatura=datos["t_dht"],
         viento=datos["vel_viento"],
@@ -928,7 +1107,10 @@ def on_message(client, userdata, msg):
     una nueva medición desde el ESP32.
     """
 
-    global latest_data, ultimo_mqtt_ms, usando_fallback, ultimo_fallback_ms
+    global latest_data, ultimo_mqtt_ms, usando_fallback
+    global estado_estacion, inicio_recuperacion_ms
+    global ultimo_control_recuperacion_ms, ultimo_intento_fallback_ms
+    global primera_telemetria_registrada
 
     try:
 
@@ -1020,19 +1202,86 @@ def on_message(client, userdata, msg):
 
         # La telemetría real manda: si venía usando el fallback, se
         # restaura la procedencia local en cuanto llega un dato válido.
-        if usando_fallback:
-            usando_fallback = False
-            # El próximo silencio debe publicar enseguida, sin esperar a
-            # que se cumpla la cadencia del último fallback.
-            ultimo_fallback_ms = None
-            print("[FALLBACK] Estación activa nuevamente; se restauran datos locales")
         nuevos_datos["fuente_sensores"] = "estacion"
 
         # Solo cuenta como respuesta de la estación si al menos un
         # sensor entregó un valor. Un payload con todo null no reinicia
-        # el temporizador del fallback.
-        if any(v is not None for v in (t_dht, humedad, t_bmp, presion, lux, t_chip)):
-            ultimo_mqtt_ms = time.monotonic()
+        # el temporizador del fallback ni la ventana de recuperación.
+        hay_medicion = any(
+            v is not None
+            for v in (t_dht, humedad, t_bmp, presion, lux, t_chip)
+        )
+
+        if hay_medicion:
+            ahora_monot = time.monotonic()
+            eventos = []
+
+            with estado_estacion_lock:
+                estado_previo = estado_estacion
+                hueco_s = (
+                    ahora_monot - ultimo_mqtt_ms
+                    if ultimo_mqtt_ms is not None
+                    else None
+                )
+                ultimo_mqtt_ms = ahora_monot
+
+                primera = not primera_telemetria_registrada
+                if primera:
+                    primera_telemetria_registrada = True
+
+                if estado_previo == "sin_estacion":
+                    estado_estacion = "recuperacion"
+                    inicio_recuperacion_ms = ahora_monot
+                    ultimo_control_recuperacion_ms = ahora_monot
+                    ultimo_intento_fallback_ms = None
+                    fin_ventana = _hora_local_texto(
+                        datetime.now(timezone.utc)
+                        + timedelta(seconds=RECUPERACION_DURACION_S)
+                    )
+                    eventos.append(
+                        (
+                            "ESTACION",
+                            "Conexión restablecida. Se inicia la ventana "
+                            f"de estabilización de 2 h (controles cada 15 min) "
+                            f"hasta {fin_ventana}.",
+                        )
+                    )
+
+                elif (
+                    estado_previo == "recuperacion"
+                    and hueco_s is not None
+                    and hueco_s > FALLBACK_SENSOR_S
+                ):
+                    # Llegó una medición, pero el enlace estuvo caído más
+                    # de lo tolerable dentro de la ventana: se reinicia.
+                    inicio_recuperacion_ms = ahora_monot
+                    ultimo_control_recuperacion_ms = ahora_monot
+                    eventos.append(
+                        (
+                            "ESTACION",
+                            "Interrupción de "
+                            f"{hueco_s:.0f} s durante la ventana de "
+                            "estabilización; se reinicia el control de 2 h.",
+                        )
+                    )
+
+                if usando_fallback:
+                    usando_fallback = False
+                    eventos.append(
+                        (
+                            "FALLBACK",
+                            "Se deja de publicar el respaldo: vuelve la "
+                            "telemetría local.",
+                        )
+                    )
+
+            if primera:
+                registrar_bitacora(
+                    "ESTACION",
+                    "Primera telemetría recibida de la estación física.",
+                )
+            for categoria, mensaje in eventos:
+                registrar_bitacora(categoria, mensaje)
 
         # ----------------------------------------------------
         # Alertas (temperatura local + referencia del modelo)
@@ -1130,19 +1379,38 @@ def start_mqtt_loop():
         if reason_code == 0:
             mqtt_conectado = True
             print(f"[MQTT] Suscripto al tópico: '{MQTT_TOPIC}'")
+            registrar_bitacora(
+                "MQTT",
+                f"Conectado al broker {MQTT_HOST}:{MQTT_PORT} y suscripto "
+                f"a '{MQTT_TOPIC}'.",
+            )
             client.subscribe(MQTT_TOPIC)
         elif reason_code in (4, 5) or str(reason_code) in ("Not authorized", "Bad user name or password"):
             mqtt_conectado = False
             print(f"[MQTT] AUTENTICACIÓN RECHAZADA ({reason_code}): revisar MQTT_USER/MQTT_PASS")
+            registrar_bitacora(
+                "MQTT",
+                f"Autenticación rechazada por el broker ({reason_code}); "
+                "revisar MQTT_USER/MQTT_PASS.",
+            )
         else:
             mqtt_conectado = False
             print(f"[MQTT] Error de conexión: {reason_code}")
+            registrar_bitacora(
+                "MQTT",
+                f"Error de conexión con el broker ({reason_code}).",
+            )
 
     def on_disconnect(client, userdata, disconnect_flags, reason_code, properties=None):
         global mqtt_conectado
 
         mqtt_conectado = False
         print(f"[MQTT] Desconectado del broker ({reason_code})")
+        registrar_bitacora(
+            "MQTT",
+            f"Desconectado del broker ({reason_code}); se reintentará "
+            f"cada {INTERVALO_RECONEXION_MQTT} s.",
+        )
 
     client.on_connect = on_connect
     client.on_disconnect = on_disconnect
@@ -1171,6 +1439,7 @@ def start_mqtt_loop():
                 keepalive=60
             )
 
+            error_anunciado = False
             client.loop_forever()
 
         except Exception as error:
@@ -1184,6 +1453,16 @@ def start_mqtt_loop():
                 f"[MQTT] Reintentando en "
                 f"{INTERVALO_RECONEXION_MQTT}s..."
             )
+
+            # Evitar una línea cada 5 s mientras el broker está caído:
+            # se registra el primer error y se avisa cuando reconecte.
+            if not locals().get("error_anunciado"):
+                registrar_bitacora(
+                    "MQTT",
+                    f"No se pudo conectar al broker {MQTT_HOST}:{MQTT_PORT}: "
+                    f"{error}. Se reintenta cada {INTERVALO_RECONEXION_MQTT} s.",
+                )
+                error_anunciado = True
 
             time.sleep(
                 INTERVALO_RECONEXION_MQTT
@@ -1373,13 +1652,26 @@ async def tarea_referencia():
             if datos:
                 insertado = insertar_referencia(datos)
                 actualizar_referencia(datos)
-                latest_data.update(campos_referencia_para_estado())
+
+                # Con respaldo SIGA, la lluvia es del pluviómetro de esa
+                # estación: no se reemplaza por la del modelo. El viento
+                # sí se conserva del modelo porque el SIGA no lo publica.
+                with estado_estacion_lock:
+                    fuente_actual = latest_data.get("fuente_sensores")
+                incluir_lluvia = (
+                    fuente_actual != "SIGA-INTA (fallback)"
+                )
+                latest_data.update(
+                    campos_referencia_para_estado(
+                        incluir_lluvia=incluir_lluvia
+                    )
+                )
                 latest_data.update(agregados_actuales)
 
                 mensajes = evaluar_alertas(
                     temperatura=latest_data.get("t_dht"),
                     viento=referencia_actual["vel_viento"],
-                    lluvia=referencia_actual["lluvia_mm_h"],
+                    lluvia=latest_data.get("lluvia_mm_h"),
                 )
                 latest_data["alertas"] = mensajes
 
@@ -1412,88 +1704,335 @@ async def tarea_referencia():
         await asyncio.sleep(INTERVALO_REFERENCIA_S)
 
 
-async def tarea_fallback_sensores():
-    """Suple los sensores con Open-Meteo si la estación deja de enviar.
+def _estacion_en_vivo() -> bool:
+    """Indica si hay telemetría local dentro del umbral de silencio."""
+    with estado_estacion_lock:
+        ultima = ultimo_mqtt_ms
+    return (
+        ultima is not None
+        and time.monotonic() - ultima <= FALLBACK_SENSOR_S
+    )
 
-    Los datos se marcan con `fuente_sensores = "open-meteo (fallback)"`
-    y entran al mismo pipeline que MQTT (SQLite + WebSocket). En cuanto
-    llega una medición real, `on_message` restaura la procedencia local.
+
+def _publicar_respaldo(datos: dict, etiqueta: str) -> None:
+    """Inyecta un estado de respaldo en el pipeline habitual.
+
+    Se actualiza `latest_data` (WebSocket), se encola para persistencia
+    y se dispara la alarma si corresponde. La procedencia ya viene en
+    `datos["fuente_sensores"]`; nunca se marca como "estacion".
+
+    Si la estación volvió mientras se consultaba la red, no se publica:
+    la telemetría local ya es más reciente y no debe pisarse.
     """
-    global usando_fallback, latest_data, ultimo_fallback_ms
+    global latest_data, usando_fallback
+
+    if _estacion_en_vivo():
+        registrar_bitacora(
+            "RESPALDO",
+            f"La estación volvió durante la consulta; no se publica "
+            f"{etiqueta}.",
+        )
+        return
+
+    usando_fallback = True
+    latest_data.clear()
+    latest_data.update(datos)
+
+    if datos.get("alertas"):
+        print("[ALERTA] " + " | ".join(datos["alertas"]))
+        threading.Thread(
+            target=activar_sonido,
+            daemon=True,
+            name="Alerta-Sonido",
+        ).start()
+
+    # Entra al pipeline habitual: se persiste y se difunde por WS.
+    mqtt_queue.put_nowait(datos)
+
+    registrar_bitacora(
+        "PUBLICADO",
+        f"Respaldo {etiqueta} publicado en el dashboard y la base de datos.",
+    )
+
+
+async def consultar_respaldo() -> None:
+    """Consulta la jerarquía SIGA → Open-Meteo mientras no hay estación.
+
+    Cada intento queda registrado en la bitácora, con la fuente usada,
+    los valores obtenidos y el motivo cuando una fuente falla.
+    """
+    registrar_bitacora(
+        "RESPALDO",
+        "Consultando SIGA-INTA, estación Rafaela - EEA Rafaela (A872862)...",
+    )
+
+    try:
+        resultado = await asyncio.to_thread(consultar_siga)
+    except Exception as error:
+        resultado = {
+            "ok": False,
+            "motivo": f"error inesperado: {error}",
+            "datos": None,
+            "detalle": "error",
+        }
+
+    if resultado.get("ok") and resultado.get("datos"):
+        datos_siga = resultado["datos"]
+        registrar_bitacora(
+            "SIGA",
+            f"OK · {_resumen_siga(datos_siga)} "
+            f"({resultado.get('detalle', 'consulta')})",
+        )
+        _publicar_respaldo(
+            construir_fallback_siga(datos_siga),
+            "SIGA-INTA (EEA Rafaela)",
+        )
+        return
+
+    registrar_bitacora(
+        "SIGA",
+        f"Sin datos utilizables: {resultado.get('motivo', 'sin detalle')}. "
+        "Se pasa a Open-Meteo.",
+    )
+
+    ahora = time.monotonic()
+    referencia_vieja = (
+        ultima_referencia_ms is None
+        or ahora - ultima_referencia_ms > FALLBACK_REFERENCIA_MAX_EDAD_S
+    )
+
+    if referencia_vieja:
+        registrar_bitacora(
+            "OPEN-METEO",
+            "Consultando el modelo Open-Meteo para las coordenadas de la "
+            f"estación ({LATITUD_ESTACION}, {LONGITUD_ESTACION})...",
+        )
+        try:
+            datos_modelo = await asyncio.to_thread(
+                obtener_openmeteo,
+                LATITUD_ESTACION,
+                LONGITUD_ESTACION,
+            )
+        except Exception as error:
+            datos_modelo = None
+            registrar_bitacora(
+                "OPEN-METEO",
+                f"Error de consulta: {error}",
+            )
+
+        if datos_modelo:
+            actualizar_referencia(datos_modelo)
+            registrar_bitacora(
+                "OPEN-METEO",
+                f"OK · {_resumen_openmeteo(datos_modelo)}",
+            )
+            try:
+                await asyncio.to_thread(
+                    insertar_referencia, datos_modelo
+                )
+            except Exception as error:
+                registrar_bitacora(
+                    "OPEN-METEO",
+                    f"No se pudo guardar la referencia: {error}",
+                )
+        else:
+            registrar_bitacora(
+                "OPEN-METEO",
+                "La consulta no devolvió datos utilizables.",
+            )
+    else:
+        registrar_bitacora(
+            "OPEN-METEO",
+            "Se reutiliza la referencia reciente del modelo (menos de "
+            f"{FALLBACK_REFERENCIA_MAX_EDAD_S / 60:.0f} min).",
+        )
+
+    datos_fallback = construir_fallback()
+    if datos_fallback is None:
+        registrar_bitacora(
+            "RESPALDO",
+            "No se pudo publicar: sin datos válidos del SIGA ni de "
+            "Open-Meteo. Se reintentará en la próxima consulta horaria.",
+        )
+        return
+
+    _publicar_respaldo(datos_fallback, "Open-Meteo")
+
+
+async def tarea_fallback_sensores():
+    """Respaldo jerárquico y control de estabilidad de la estación.
+
+    Orden obligatorio:
+
+    1. Estación física (telemetría MQTT en vivo).
+    2. SIGA-INTA, estación automática Rafaela (A872862).
+    3. Open-Meteo (modelo numérico).
+
+    Mientras no hay estación, se consulta el respaldo cada 1 hora. Al
+    volver la conexión se abre una ventana de 2 horas con controles cada
+    15 minutos; si la estación no se interrumpe en ese lapso, se vuelve
+    al tiempo real. Todo se registra en la bitácora `.txt`.
+    """
+    global estado_estacion, inicio_recuperacion_ms
+    global ultimo_control_recuperacion_ms, ultimo_intento_fallback_ms
 
     # Dar tiempo a que llegue la primera medición real antes de activar.
     await asyncio.sleep(FALLBACK_SENSOR_S + 5)
 
     while True:
         ahora = time.monotonic()
+
+        with estado_estacion_lock:
+            ultima_medicion = ultimo_mqtt_ms
+
         sin_datos = (
-            ultimo_mqtt_ms is None
-            or ahora - ultimo_mqtt_ms > FALLBACK_SENSOR_S
+            ultima_medicion is None
+            or ahora - ultima_medicion > FALLBACK_SENSOR_S
         )
 
-        if not sin_datos:
+        if sin_datos:
+            eventos = []
+
+            with estado_estacion_lock:
+                # Revalidar dentro del lock: una medición pudo llegar
+                # entre la lectura anterior y este bloque.
+                ultima_medicion = ultimo_mqtt_ms
+                ahora = time.monotonic()
+                if (
+                    ultima_medicion is not None
+                    and ahora - ultima_medicion <= FALLBACK_SENSOR_S
+                ):
+                    sin_datos = False
+                else:
+                    sin_datos = True
+
+                    if estado_estacion == "recuperacion":
+                        estado_estacion = "sin_estacion"
+                        inicio_recuperacion_ms = None
+                        ultimo_control_recuperacion_ms = None
+                        ultimo_intento_fallback_ms = None
+                        eventos.append(
+                            (
+                                "ESTACION",
+                                "Se interrumpió la conexión durante la "
+                                "ventana de estabilización. Se cancela la "
+                                "vuelta a tiempo real y se retoma el "
+                                "respaldo cada 1 hora.",
+                            )
+                        )
+                    elif estado_estacion in ("en_linea", "sin_estacion"):
+                        primera_caida = estado_estacion == "en_linea"
+                        estado_estacion = "sin_estacion"
+                        if primera_caida:
+                            ultimo_intento_fallback_ms = None
+
+                        if ultima_medicion is None:
+                            motivo = (
+                                "No se detecta telemetría de la estación "
+                                "física al iniciar"
+                            )
+                        else:
+                            motivo = (
+                                "Sin telemetría válida hace "
+                                f"{ahora - ultima_medicion:.0f} s"
+                            )
+
+                        if primera_caida:
+                            eventos.append(
+                                (
+                                    "ESTACION",
+                                    f"{motivo}. Se activa el respaldo "
+                                    "SIGA-INTA → Open-Meteo cada 1 hora.",
+                                )
+                            )
+
+            for categoria, mensaje in eventos:
+                registrar_bitacora(categoria, mensaje)
+
+            if sin_datos:
+                with estado_estacion_lock:
+                    ya_toca = (
+                        ultimo_intento_fallback_ms is None
+                        or ahora - ultimo_intento_fallback_ms
+                        >= FALLO_CONSULTA_S
+                    )
+                    if ya_toca:
+                        ultimo_intento_fallback_ms = ahora
+
+                if ya_toca:
+                    await consultar_respaldo()
+                    with estado_estacion_lock:
+                        restante_s = max(
+                            0,
+                            FALLO_CONSULTA_S
+                            - (time.monotonic() - ultimo_intento_fallback_ms),
+                        )
+                    registrar_bitacora(
+                        "RESPALDO",
+                        "Próxima consulta de respaldo en 1 hora "
+                        f"(aprox. {_horario_local_texto(restante_s)}).",
+                    )
+
             await asyncio.sleep(FALLBACK_CHEQUEO_S)
             continue
 
-        # Chequear seguido pero publicar con cadencia de 60 s: así la
-        # detección tarda como máximo FALLBACK_CHEQUEO_S además del umbral,
-        # sin generar una fila nueva en cada vuelta del chequeo.
-        if (
-            ultimo_fallback_ms is not None
-            and ahora - ultimo_fallback_ms < FALLBACK_INTERVALO_S
-        ):
-            await asyncio.sleep(FALLBACK_CHEQUEO_S)
-            continue
-
-        ultimo_fallback_ms = ahora
-
-        # Si la referencia está vieja (o nunca llegó), refrescarla.
-        referencia_vieja = (
-            ultima_referencia_ms is None
-            or ahora - ultima_referencia_ms > FALLBACK_REFERENCIA_MAX_EDAD_S
-        )
-        if referencia_vieja:
-            try:
-                datos = await asyncio.to_thread(
-                    obtener_openmeteo,
-                    LATITUD_ESTACION,
-                    LONGITUD_ESTACION,
+        # Hay telemetría reciente: controlar la ventana de recuperación.
+        eventos = []
+        with estado_estacion_lock:
+            if estado_estacion == "sin_estacion":
+                # Defensivo: normalmente on_message ya hizo la transición.
+                estado_estacion = "recuperacion"
+                inicio_recuperacion_ms = ahora
+                ultimo_control_recuperacion_ms = ahora
+                eventos.append(
+                    (
+                        "ESTACION",
+                        "Conexión restablecida. Se inicia la ventana de "
+                        "estabilización de 2 h (controles cada 15 min).",
+                    )
                 )
-                if datos:
-                    await asyncio.to_thread(insertar_referencia, datos)
-                    actualizar_referencia(datos)
-            except Exception as error:
-                print(
-                    f"[FALLBACK ERROR] No se pudo refrescar Open-Meteo: {error}"
-                )
 
-        datos_fallback = construir_fallback()
-        if datos_fallback is None:
-            # Sin referencia del modelo no hay nada válido que publicar;
-            # se reintenta en la próxima cadencia de 60 s.
-            await asyncio.sleep(FALLBACK_CHEQUEO_S)
-            continue
+            if estado_estacion == "recuperacion":
+                if inicio_recuperacion_ms is None:
+                    inicio_recuperacion_ms = ahora
+                if ultimo_control_recuperacion_ms is None:
+                    ultimo_control_recuperacion_ms = ahora
 
-        if not usando_fallback:
-            usando_fallback = True
-            print(
-                "[FALLBACK] Sin telemetría de la estación hace "
-                f"{FALLBACK_SENSOR_S:.0f} s: usando Open-Meteo"
-            )
+                transcurrido = ahora - inicio_recuperacion_ms
 
-        latest_data.clear()
-        latest_data.update(datos_fallback)
+                if transcurrido >= RECUPERACION_DURACION_S:
+                    estado_estacion = "en_linea"
+                    inicio_recuperacion_ms = None
+                    ultimo_control_recuperacion_ms = None
+                    eventos.append(
+                        (
+                            "ESTACION",
+                            "Ventana de estabilización completada sin "
+                            "interrupciones (2 h). Se vuelve al tiempo real.",
+                        )
+                    )
+                elif (
+                    ahora - ultimo_control_recuperacion_ms
+                    >= RECUPERACION_CHEQUEO_S
+                ):
+                    ultimo_control_recuperacion_ms = ahora
+                    minutos = int(transcurrido // 60)
+                    restantes = max(
+                        0,
+                        int(
+                            (RECUPERACION_DURACION_S - transcurrido) // 60
+                        ),
+                    )
+                    eventos.append(
+                        (
+                            "ESTACION",
+                            f"Control de estabilidad OK a los {minutos} min; "
+                            f"restan {restantes} min para volver al tiempo real.",
+                        )
+                    )
 
-        if datos_fallback["alertas"]:
-            print("[ALERTA] " + " | ".join(datos_fallback["alertas"]))
-            threading.Thread(
-                target=activar_sonido,
-                daemon=True,
-                name="Alerta-Sonido",
-            ).start()
-
-        # Entra al pipeline habitual: se persiste y se difunde por WS.
-        mqtt_queue.put_nowait(datos_fallback)
+        for categoria, mensaje in eventos:
+            registrar_bitacora(categoria, mensaje)
 
         await asyncio.sleep(FALLBACK_CHEQUEO_S)
 
@@ -1645,11 +2184,20 @@ async def lifespan(app: FastAPI):
         "[SYSTEM] FastAPI iniciado correctamente."
     )
 
+    registrar_bitacora(
+        "SISTEMA",
+        "Backend iniciado. Jerarquía de fuentes: estación física → "
+        "SIGA-INTA Rafaela (A872862) → Open-Meteo. Sin estación: consulta "
+        "cada 1 hora. Recuperación: controles cada 15 min durante 2 h.",
+    )
+
     yield
 
     print(
         "[SYSTEM] Cerrando aplicación..."
     )
+
+    registrar_bitacora("SISTEMA", "Backend detenido.")
 
 
 # ============================================================
@@ -1699,6 +2247,17 @@ app.add_middleware(
 @app.get("/health")
 async def health():
     """Chequeo liviano para el monitor del servicio (NSSM)."""
+    with estado_estacion_lock:
+        estado_actual = estado_estacion
+        inicio = inicio_recuperacion_ms
+
+    recuperacion_restante_s = None
+    if estado_actual == "recuperacion" and inicio is not None:
+        recuperacion_restante_s = max(
+            0,
+            int(RECUPERACION_DURACION_S - (time.monotonic() - inicio)),
+        )
+
     return {
         "estado": "ok",
         "mqtt": "conectado" if mqtt_conectado else "desconectado",
@@ -1708,6 +2267,8 @@ async def health():
         "alertas_activas": len(latest_data.get("alertas") or []),
         "fuente_sensores": latest_data.get("fuente_sensores"),
         "usando_fallback": usando_fallback,
+        "estado_estacion": estado_actual,
+        "recuperacion_restante_s": recuperacion_restante_s,
         "respaldo": {**ultimo_respaldo},
     }
 
