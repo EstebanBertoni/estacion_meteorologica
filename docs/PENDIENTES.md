@@ -151,3 +151,95 @@ Implementado:
 - Considerar endpoint de login con protección CSRF adicional si alguna vez se
   expone fuera de mismo origen/LAN (hoy el riesgo está acotado por CORS y
   uso en red local).
+
+---
+
+## 9. Prioridad SIGA: ventana de antigüedad a 12 h
+
+**Objetivo:** dar más prioridad al SIGA frente a Open-Meteo cuando el SIGA
+publica con demora.
+
+**Estado:** cambio aplicado localmente, **pendiente de commit/push/merge**.
+
+- `backend/funciones/siga.py`: `MAX_EDAD_DATO_S` de 2 h → 12 h.
+- `README.md` y `docs/ARQUITECTURA.md`: texto actualizado.
+- Trade-off: acepta datos SIGA más viejos (pero reales) antes de caer al modelo.
+
+**Falta:** confirmar valor definitivo (6 h o 12 h) y commitear.
+
+---
+
+## 10. URL local en lugar de IP
+
+**Objetivo:** acceder al dashboard por una URL local (ej. `http://estacion.local`)
+en vez de una IP, manteniéndose en red local.
+
+**Estado:** pendiente de definir enfoque.
+
+Opciones a elegir:
+- Nombre de host del PC (`http://NOMBRE-PC:8000`), sin cambios.
+- mDNS `.local` (requiere soporte/Bonjour en Windows).
+- Nombre fijo en `hosts` de clientes o DNS del router.
+- Proxy local en puerto 80 (Caddy/nginx) para quitar el `:8000`.
+
+**Falta:** elegir nombre, alcance (solo esta PC / LAN) y opción de resolución.
+
+---
+
+## 11. Ingesta de datos abiertos (fuentes públicas)
+
+**Objetivo:** leer datos de organismos públicos (sin permisos, uso legal) para
+validar la estación y preparar un dataset para ML/red neuronal.
+
+**Fuentes objetivo:** SMN datos abiertos, INTA/SIGA, CONAE Geoportal, IGN.
+
+**Estado:** planificación.
+
+- Definir fuente/URL concreta por organismo (preferir API/CSV/JSON antes que
+  `pandas.read_html()`; `read_html` solo para tablas HTML estables sin API).
+- Módulos por fuente en `backend/funciones/` (ej. `smn.py`, `conae.py`); SIGA ya existe.
+- Normalizar unidades/nombres (`°C`, `%`, `hPa`, `mm`, `m/s`, `W/m²`) y zona horaria.
+- Registrar cada ingesta en la bitácora (éxito, valores, error, antigüedad).
+- Respetar licencias/términos y no scrapear donde haya API abierta.
+
+**Falta:** elegir endpoints/archivos concretos y variables iniciales.
+
+---
+
+## 12. Validación de confiabilidad de la estación (dashboard + métricas)
+
+**Objetivo:** verificar que los datos de la estación son fiables comparándolos
+con referencias oficiales.
+
+**Estado:** pendiente (depende de la etapa 11).
+
+Datos de referencia por sensor:
+- Temp/humedad/presión: SIGA/SMN estación cercana (sesgo, deriva, saturación).
+- Lluvia: acumulado SIGA/SMN (conteo/plausibilidad).
+- Viento: SMN/Open-Meteo como referencia externa (la estación local aún no mide).
+- Luz: radiación/nubosidad (coherencia día/noche; unidades distintas).
+
+Métricas por ventana: error, MAE/RMSE, sesgo, correlación, % disponibilidad.
+
+Web:
+- Tarjeta “Validación” (local vs referencia + delta + antigüedad).
+- Indicador de confianza por sensor (verde/ámbar/rojo).
+- Gráfico comparativo histórico.
+
+---
+
+## 13. Dataset ML-ready (preparación para red neuronal)
+
+**Objetivo:** almacenar datos normalizados para entrenar/evaluar modelos futuros.
+
+**Estado:** pendiente (depende de 11 y 12).
+
+- Tabla de observaciones externas: `fuente, estacion_fuente, ts_observacion,
+  ts_ingesta, variable, valor, unidad, lat, lon, calidad, raw_json`.
+- Clave natural para no duplicar: `(fuente, estacion_fuente, ts_observacion, variable)`.
+- Conservar crudo + normalizado (sin pisar) para auditoría/reentrenamiento.
+- Vista/exportación (CSV/Parquet) con features por timestamp: lecturas locales,
+  referencias, deltas, hora/día/estación del año, banderas de calidad.
+- Evitar leakage: solo features disponibles al momento de la predicción.
+- Base técnica: pandas + requests + SQLite; agregar xarray/rasterio recién para
+  ráster satelital (CONAE/GOES) cuando haga falta.

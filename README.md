@@ -189,7 +189,7 @@ orientativa (±5 °C), sube con el Wi-Fi y **no** es temperatura ambiente.
      `-31,1999`, longitud `-61,5001`). Aporta temperatura, humedad y
      precipitación; no publica viento ni presión para esta estación.
   3. **Open-Meteo**, solo si el SIGA no responde o su último registro
-     tiene más de 2 h.
+     tiene más de 12 h.
 - Mientras la estación está caída, la consulta al respaldo se hace **cada
   1 hora** (`FALLO_CONSULTA_S`). El silencio MQTT se chequea cada 10 s
   (`FALLBACK_CHEQUEO_S`) para detectar la caída sin demora.
