@@ -151,6 +151,19 @@ Implementado:
 - Considerar endpoint de login con protección CSRF adicional si alguna vez se
   expone fuera de mismo origen/LAN (hoy el riesgo está acotado por CORS y
   uso en red local).
+- Flashear el ESP32 con el firmware actual (`Test_MQTT_buffer`) para que
+  tome la red Wi-Fi configurada en `wifi_redes.h` (local, gitignoreado) y
+  las credenciales MQTT vigentes; verificar conexión por monitor serie.
+- Migrar el backend a una PC siempre encendida para no depender de esta
+  notebook: evaluar la PC vieja (Atom N2600, 2 GB RAM, 298 GB disco)
+  instalando Debian 13 amd64 mínimo (sin escritorio, con SSH) y ejecutar
+  el backend como servicio + Tailscale.
+- Definir respaldo de energía e Internet para operación 24/7:
+  UPS monofásica 220 V (ej. 1500 VA / 900 W) en lugar ventilado para
+  router/modem + backend + fuente del ESP32; evaluar autonomía real y
+  opción de baterías LiFePO4. Tiempo de conmutación típico: line-interactive 2–6 ms (suficiente para router/ESP32/PC). Probar corte de luz (conmutación UPS) y,
+  si se agrega, respaldo de Internet (4G/failover). Instalación eléctrica
+  exterior/techo a cargo de electricista matriculado.
 
 ---
 
@@ -183,6 +196,13 @@ Opciones a elegir:
 - Proxy local en puerto 80 (Caddy/nginx) para quitar el `:8000`.
 
 **Falta:** elegir nombre, alcance (solo esta PC / LAN) y opción de resolución.
+
+Nota de acceso remoto (Tailscale): para operación desatendida activar
+“Run at startup”, desactivar expiración de clave de la PC en el admin
+console y no usar la PC como Exit Node. Si se quiere HTTPS/candado,
+habilitar MagicDNS+HTTPS y usar `tailscale serve` o `tailscale cert`
+con uvicorn; al usar HTTPS poner `COOKIE_SECURE=True` en
+`backend/credentials.py`.
 
 ---
 

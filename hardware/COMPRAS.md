@@ -156,7 +156,23 @@ No hace falta comprarlas si ya las tenés:
 - Módulo RTC: la hora la da NTP en el ESP32.
 - Sensores de calidad de aire, suelo o radiación calibrada: fuera de alcance.
 
-## 12. Orden sugerido de compra
+## 12. Energ?a y continuidad (opcional, recomendado para 24/7)
+
+| Item | Cant. | Especificaci?n / nota |
+|---|---:|---|
+| UPS monof?sica 220 V | 1 | 1500 VA / 900 W aprox. (l?nea hogare?a, no industrial/trif?sica). Para router/modem + backend + fuente del ESP32. Verificar autonom?a real seg?n carga. |
+| Zapatilla/tomacorriente protegido | 1 | Para conectar solo los equipos cr?ticos a la salida de la UPS. |
+| UPS/router 4G o m?dem de respaldo | 1 | Opcional: failover de Internet si la conexi?n principal cae. |
+
+Notas:
+- Ubicar la UPS en lugar **ventilado** (no en gabinete estanco); las bater?as
+  sufren con el calor.
+- Tiempo de conmutación típico: offline 5–10 ms, line-interactive 2–6 ms, online 0 ms.
+- Preferible LiFePO4 si el presupuesto lo permite; plomo-?cido es m?s barato.
+- La instalaci?n el?ctrica exterior/techo debe hacerla un electricista
+  matriculado (l?nea dedicada, canalizaci?n apta para exterior, protecci?n).
+
+## 13. Orden sugerido de compra
 
 1. **PCB y componentes**: pedir los Gerbers y comprar los semiconductores,
    resistores y conectores.
@@ -165,6 +181,7 @@ No hace falta comprarlas si ya las tenés:
 4. **Mástil y tornillería**: definir el anclaje según pared, techo o piso.
 5. **Óptica y consumibles**: ventana, O-ring, PTFE, desecante y silicona.
 6. **Filamento**: imprimir las piezas mientras llegan los componentes.
+7. **Energ?a/continuidad** (si se instala fijo): UPS y respaldo de Internet.
 
 La verificación eléctrica y el montaje están en
 [`README.md`](README.md) §9 y §8.
