@@ -104,6 +104,44 @@ lista de compras [`../COMPRAS.md`](../COMPRAS.md).
 - Las piezas se pueden lijar y pintar con pintura blanca para exteriores; la
   ventana del domo no se pinta.
 
+### 5.1 Estimación de volumen y tiempo de impresión
+
+Estimación calculada desde los STL (volumen de malla sólida) con las
+cantidades del punto 4. El tiempo real depende de la impresora, velocidad,
+altura de capa, relleno y soportes.
+
+| Pieza | Cant. | Volumen unit. (cm³) | Volumen total (cm³) |
+|---|---:|---:|---:|
+| `bandeja_gateway` | 1 | 75.9 | 75.9 |
+| `bandeja_garita` | 1 | 49.8 | 49.8 |
+| `domo_base` | 1 | 57.2 | 57.2 |
+| `domo_aro` | 1 | 12.1 | 12.1 |
+| `garita_base` | 1 | 55.8 | 55.8 |
+| `garita_camara` | 1 | 21.5 | 21.5 |
+| `garita_plato` | 7 | 78.0 | 546.2 |
+| `garita_separador_12` | 4 | 0.5 | 1.9 |
+| `garita_separador_9` | 28 | 0.4 | 10.0 |
+| `garita_tapa` | 1 | 99.7 | 99.7 |
+| `placa_adaptador_mastil` | 1 | 59.5 | 59.5 |
+| `soporte_dht22` | 1 | 1.1 | 1.1 |
+| `soporte_bmp180` | 1 | 1.3 | 1.3 |
+| `torre_base` | 1 | 42.2 | 42.2 |
+| `torre_tapa` | 1 | 42.2 | 42.2 |
+| `torre_tubo` | 1 | 20.4 | 20.4 |
+| **Total** | **52** | | **1096.8** |
+
+Tiempo total estimado (0,2 mm, 4 perímetros, 25–35 % relleno, PETG/ASA):
+
+| Ritmo efectivo | Tiempo total aprox. |
+|---:|---:|
+| 8 cm³/h (conservador) | 137 h (≈ 5,7 días) |
+| 10 cm³/h (típico) | 110 h (≈ 4,6 días) |
+| 12 cm³/h (rápido) | 91 h (≈ 3,8 días) |
+
+> Es una estimación. Conviene confirmarla en el slicer (Cura/PrusaSlicer/Orca)
+> con el perfil real de la impresora. Los 7 platos y la tapa son las piezas
+> que más tiempo consumen.
+
 ## 6. Montaje de la garita
 
 Alturas desde la base (z = 0 en la cara superior de la base):

@@ -311,6 +311,22 @@ parámetros de impresión.
 - Mantener la ventana limpia y horizontal. El PTFE difunde la luz; la lectura
   es **lux orientativo**, no irradiancia calibrada.
 
+### 7.4 Seguridad eléctrica y climática
+
+- **Rayos/sobretensiones:** no instalar el mástil como punto alto aislado.
+  Un mástil de estación meteo no reemplaza un pararrayos. La protección
+  (puesta a tierra del mástil, equipotencialidad y protector de sobretensión
+  en la alimentación) debe evaluarla un electricista matriculado.
+- **Alimentación exterior:** línea dedicada, canalización/cable apto para
+  exterior, protección térmica/disyuntor y caja estanca. No usar zapatillas
+  ni alargues improvisados.
+- **UPS:** ubicarla en lugar ventilado (no en gabinete estanco); el calor
+  degrada la batería. Conectar a la UPS solo los equipos críticos
+  (router/modem, backend, fuente del ESP32). Conmutación típica:
+  line-interactive 2–6 ms / online 0 ms.
+- **Mantenimiento ante tormenta:** si hay tormentas eléctricas fuertes,
+  evitar intervenir la instalación en el techo/mástil.
+
 ## 8. Fabricación paso a paso
 
 1. **Medir la caja comprada** y compararla con la plantilla antes de perforar
