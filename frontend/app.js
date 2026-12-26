@@ -37,6 +37,11 @@ const CARGAR_HISTORIAL_MS = 15000;
 // Persistencia del tema claro/oscuro.
 const TEMA_KEY = "estacion-meteo-tema";
 
+// Alarma sonora en el navegador (el servidor Debian no tiene audio).
+// El audio se reproduce en la PC que tiene abierto el dashboard.
+const ALARMA_AUDIO_RUTA = "/frontend/assets/alarma.mp3";
+const ALARMA_COOLDOWN_MS = 60000;
+
 // Ruta relativa: el dashboard se sirve desde el mismo backend.
 const URL_HISTORIAL = "/api/v1/historial?limite=10";
 
@@ -546,6 +551,56 @@ function actualizarAlertas(alertas) {
     alertasDiv.classList.remove("entrando");
     void alertasDiv.offsetWidth;   // reinicia la animación de entrada
     alertasDiv.classList.add("entrando");
+
+    reproducirAlarma();
+}
+
+// ------------------------------------------------------------
+// ALARMA SONORA EN EL NAVEGADOR
+// ------------------------------------------------------------
+
+let audioAlarma = null;
+let sonidoActivado = false;
+let ultimaAlarmaSonidoMs = 0;
+
+function reproducirAlarma() {
+    if (!sonidoActivado) return;
+
+    const ahora = Date.now();
+    if (ahora - ultimaAlarmaSonidoMs < ALARMA_COOLDOWN_MS) return;
+    ultimaAlarmaSonidoMs = ahora;
+
+    try {
+        if (!audioAlarma) {
+            audioAlarma = new Audio(ALARMA_AUDIO_RUTA);
+            audioAlarma.preload = "auto";
+        }
+        audioAlarma.currentTime = 0;
+        const promesa = audioAlarma.play();
+        if (promesa && typeof promesa.catch === "function") {
+            promesa.catch(error => {
+                console.warn("[ALERTA] No se pudo reproducir el audio:", error);
+            });
+        }
+    } catch (error) {
+        console.warn("[ALERTA] No se pudo reproducir el audio:", error);
+    }
+}
+
+const btnSonido = document.getElementById("btnSonido");
+if (btnSonido) {
+    btnSonido.addEventListener("click", () => {
+        sonidoActivado = !sonidoActivado;
+        btnSonido.textContent = sonidoActivado ? "Sonido: on" : "Sonido: off";
+        btnSonido.setAttribute("aria-pressed", String(sonidoActivado));
+        btnSonido.classList.toggle("activo", sonidoActivado);
+
+        if (sonidoActivado && firmaAlertas) {
+            // El clic habilita el audio en el navegador y permite probarlo
+            // si ya hay una alerta activa.
+            reproducirAlarma();
+        }
+    });
 }
 
 if (alertasCerrar) {
