@@ -39,7 +39,10 @@
 
   <header>
     <div class="header-inner">
-      <h1>Estación Meteorológica</h1>
+      <div>
+        <p class="eyebrow">Monitoreo ambiental</p>
+        <h1>Estación Meteorológica</h1>
+      </div>
       <div class="header-derecha">
         <div class="acciones-sesion">
           <button type="button" class="boton-sesion" id="btnSonido" aria-pressed="false" title="Activar alarma sonora en este navegador">Sonido: off</button>
@@ -137,17 +140,20 @@
   <div class="modal" id="modalLogin" role="dialog" aria-modal="true" aria-labelledby="loginTitulo" hidden>
     <div class="modal-fondo" data-cerrar-login></div>
     <form class="modal-caja" id="formLogin" autocomplete="on">
-      <h2 id="loginTitulo">Ingresar</h2>
-      <p class="subtitulo">Acceso de administrador. La sesión dura 12 horas.</p>
+      <h2 id="loginTitulo">Acceso de administrador</h2>
+      <p class="subtitulo">Ingresá tus credenciales para administrar respaldos y ver el panel del sistema.</p>
 
       <label class="campo">
         <span>Usuario</span>
-        <input type="text" id="loginUsuario" name="usuario" autocomplete="username" maxlength="64" required>
+        <input type="text" id="loginUsuario" name="usuario" autocomplete="username" maxlength="64" required placeholder="admin">
       </label>
 
       <label class="campo">
         <span>Contraseña</span>
-        <input type="password" id="loginPassword" name="password" autocomplete="current-password" maxlength="256" required>
+        <div class="campo-password">
+          <input type="password" id="loginPassword" name="password" autocomplete="current-password" maxlength="256" required placeholder="Tu contraseña">
+          <button type="button" class="boton-ver-password" id="btnVerPassword" aria-pressed="false" aria-label="Mostrar contraseña">Mostrar</button>
+        </div>
       </label>
 
       <p class="login-error" id="loginError" role="alert" hidden></p>
@@ -161,6 +167,11 @@
 
   <footer>
     Última medición: <span id="last-update">Sin datos</span>
+    <p class="credito-oculto" id="creditoOculto" aria-hidden="true">
+      <span class="credito-etiqueta">Sistema desarrollado por</span>
+      <strong>ACME Corporation</strong>
+      <span class="credito-nota">"Si funciona, no lo toques."</span>
+    </p>
   </footer>
 </body>
 </html>
