@@ -1598,10 +1598,12 @@ function inicializarAdministracion() {
 
 function inicializarHuevosDePascua() {
     // ACME Corporation: 7 clics seguidos sobre el título.
+    // THX en celular: mantener presionado el título ~2 segundos.
     const titulo = document.querySelector("h1");
     const credito = document.getElementById("creditoOculto");
     let clicsTitulo = 0;
     let timerTitulo = null;
+    let timerThxPress = null;
     if (titulo && credito) {
         titulo.style.cursor = "default";
         titulo.addEventListener("click", () => {
@@ -1614,6 +1616,24 @@ function inicializarHuevosDePascua() {
                 credito.setAttribute("aria-hidden", credito.classList.contains("visible") ? "false" : "true");
             }
         });
+
+        const iniciarPressThx = () => {
+            clearTimeout(timerThxPress);
+            timerThxPress = setTimeout(() => {
+                timerThxPress = null;
+                clicsTitulo = 0; // evita activar el crédito por mantener presionado
+                reproducirThxDeepNote();
+            }, 2000);
+        };
+        const cancelarPressThx = () => {
+            clearTimeout(timerThxPress);
+            timerThxPress = null;
+        };
+
+        titulo.addEventListener("pointerdown", iniciarPressThx);
+        titulo.addEventListener("pointerup", cancelarPressThx);
+        titulo.addEventListener("pointerleave", cancelarPressThx);
+        titulo.addEventListener("pointercancel", cancelarPressThx);
     }
 
     // THX Deep Note (sintetizada): escribir "thx" fuera de campos de texto.
