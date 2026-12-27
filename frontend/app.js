@@ -1631,82 +1631,30 @@ function inicializarHuevosDePascua() {
     });
 }
 
-let thxContextoActivo = null;
+const THX_AUDIO_RUTA = "/frontend/assets/thx.mp3";
+let audioThx = null;
 
 function reproducirThxDeepNote() {
-    const AudioCtx = window.AudioContext || window.webkitAudioContext;
-    if (!AudioCtx) return;
-
-    // Evita superponer varias reproducciones.
-    if (thxContextoActivo) {
-        try { thxContextoActivo.close(); } catch (_) {}
-        thxContextoActivo = null;
-    }
-
-    const ctx = new AudioCtx();
-    thxContextoActivo = ctx;
-    const master = ctx.createGain();
-    master.gain.setValueAtTime(0.0001, ctx.currentTime);
-    master.connect(ctx.destination);
-
-    // Deep Note (homenaje sintetizado): muchas voces parten dispersas y
-    // convergen a un acorde grande de Re mayor, con sustain largo.
-    const objetivos = [
-        36.71, 55.00, 73.42, 73.42, 110.00, 110.00, 146.83, 146.83,
-        220.00, 220.00, 293.66, 293.66, 369.99, 369.99, 440.00, 440.00,
-        587.33, 587.33, 739.99, 880.00, 1108.73, 1174.66
-    ];
-    const cantidad = 48;
-    const duracion = 18;
-    const ahora = ctx.currentTime;
-
-    for (let i = 0; i < cantidad; i += 1) {
-        const osc = ctx.createOscillator();
-        const ganancia = ctx.createGain();
-        // Mezcla de timbres para que suene más "lleno".
-        osc.type = i % 3 === 0 ? "sawtooth" : (i % 3 === 1 ? "triangle" : "square");
-
-        const inicio = 90 + Math.random() * 420;
-        const objetivo = objetivos[i % objetivos.length] * (1 + (Math.random() - 0.5) * 0.004);
-        const medio = 80 + Math.random() * 420;
-
-        osc.frequency.setValueAtTime(inicio, ahora);
-        osc.frequency.exponentialRampToValueAtTime(Math.max(70, medio), ahora + 4.5);
-        osc.frequency.exponentialRampToValueAtTime(objetivo, ahora + 10.5);
-        osc.frequency.setValueAtTime(objetivo, ahora + duracion - 2.5);
-
-        const panner = ctx.createStereoPanner ? ctx.createStereoPanner() : null;
-        if (panner) {
-            panner.pan.setValueAtTime((Math.random() * 2) - 1, ahora);
-            panner.pan.linearRampToValueAtTime((Math.random() * 2) - 1, ahora + duracion);
-            osc.connect(ganancia);
-            ganancia.connect(panner);
-            panner.connect(master);
-        } else {
-            osc.connect(ganancia);
-            ganancia.connect(master);
+    try {
+        if (!audioThx) {
+            audioThx = new Audio(THX_AUDIO_RUTA);
+            audioThx.preload = "auto";
+            audioThx.volume = 1.0;
         }
 
-        const nivel = 0.018 + Math.random() * 0.012;
-        ganancia.gain.setValueAtTime(0.0001, ahora);
-        ganancia.gain.linearRampToValueAtTime(nivel * 0.35, ahora + 1.2);
-        ganancia.gain.linearRampToValueAtTime(nivel, ahora + 5.5);
-        ganancia.gain.setValueAtTime(nivel, ahora + duracion - 2.2);
-        ganancia.gain.exponentialRampToValueAtTime(0.0001, ahora + duracion);
+        // Si ya estaba sonando, reinicia desde el principio.
+        audioThx.pause();
+        audioThx.currentTime = 0;
 
-        osc.start(ahora);
-        osc.stop(ahora + duracion + 0.05);
+        const promesa = audioThx.play();
+        if (promesa && typeof promesa.catch === "function") {
+            promesa.catch(error => {
+                console.warn("[THX] No se pudo reproducir el audio:", error);
+            });
+        }
+    } catch (error) {
+        console.warn("[THX] No se pudo reproducir el audio:", error);
     }
-
-    // Volumen maestro: entrada fuerte, gran sostén, caída final.
-    master.gain.linearRampToValueAtTime(0.9, ahora + 4.0);
-    master.gain.setValueAtTime(0.9, ahora + duracion - 2.0);
-    master.gain.exponentialRampToValueAtTime(0.0001, ahora + duracion);
-
-    setTimeout(() => {
-        ctx.close().catch(() => {});
-        if (thxContextoActivo === ctx) thxContextoActivo = null;
-    }, (duracion + 0.6) * 1000);
 }
 
 // ------------------------------------------------------------
