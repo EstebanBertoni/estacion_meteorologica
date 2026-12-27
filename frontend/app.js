@@ -1050,6 +1050,7 @@ const loginPassword = document.getElementById("loginPassword");
 const loginError = document.getElementById("loginError");
 const btnEntrar = document.getElementById("btnEntrar");
 const btnCerrarLogin = document.getElementById("btnCerrarLogin");
+const btnVerPassword = document.getElementById("btnVerPassword");
 const btnSalir = document.getElementById("btnSalir");
 const btnRespaldoAhora = document.getElementById("btnRespaldoAhora");
 const metricasSistema = document.getElementById("metricasSistema");
@@ -1102,6 +1103,11 @@ function abrirModalLogin() {
     modalLogin.hidden = false;
     if (loginError) loginError.hidden = true;
     if (formLogin) formLogin.reset();
+    if (loginPassword) loginPassword.type = "password";
+    if (btnVerPassword) {
+        btnVerPassword.textContent = "Mostrar";
+        btnVerPassword.setAttribute("aria-pressed", "false");
+    }
     if (loginUsuario) loginUsuario.focus();
 }
 
@@ -1562,6 +1568,14 @@ function inicializarAdministracion() {
     if (btnRespaldoAhora) {
         btnRespaldoAhora.addEventListener("click", crearRespaldoManual);
     }
+    if (btnVerPassword && loginPassword) {
+        btnVerPassword.addEventListener("click", () => {
+            const visible = loginPassword.type === "text";
+            loginPassword.type = visible ? "password" : "text";
+            btnVerPassword.textContent = visible ? "Mostrar" : "Ocultar";
+            btnVerPassword.setAttribute("aria-pressed", String(!visible));
+        });
+    }
 
     if (modalLogin) {
         modalLogin.querySelectorAll("[data-cerrar-login]").forEach(elemento => {
@@ -1579,6 +1593,107 @@ function inicializarAdministracion() {
 }
 
 // ------------------------------------------------------------
+// HUEVOS DE PASCUA (ocultos)
+// ------------------------------------------------------------
+
+function inicializarHuevosDePascua() {
+    // ACME Corporation: 7 clics seguidos sobre el título.
+    const titulo = document.querySelector("h1");
+    const credito = document.getElementById("creditoOculto");
+    let clicsTitulo = 0;
+    let timerTitulo = null;
+    if (titulo && credito) {
+        titulo.style.cursor = "default";
+        titulo.addEventListener("click", () => {
+            clicsTitulo += 1;
+            clearTimeout(timerTitulo);
+            timerTitulo = setTimeout(() => { clicsTitulo = 0; }, 1500);
+            if (clicsTitulo >= 7) {
+                clicsTitulo = 0;
+                credito.classList.toggle("visible");
+                credito.setAttribute("aria-hidden", credito.classList.contains("visible") ? "false" : "true");
+            }
+        });
+    }
+
+    // THX Deep Note (sintetizada): escribir "thx" fuera de campos de texto.
+    let bufferTeclas = "";
+    document.addEventListener("keydown", (evento) => {
+        const tag = (evento.target && evento.target.tagName || "").toLowerCase();
+        if (tag === "input" || tag === "textarea" || tag === "select" || evento.isComposing) return;
+        if (evento.ctrlKey || evento.metaKey || evento.altKey) return;
+        if (evento.key.length !== 1) return;
+        bufferTeclas = (bufferTeclas + evento.key.toLowerCase()).slice(-3);
+        if (bufferTeclas === "thx") {
+            bufferTeclas = "";
+            reproducirThxDeepNote();
+        }
+    });
+}
+
+function reproducirThxDeepNote() {
+    const AudioCtx = window.AudioContext || window.webkitAudioContext;
+    if (!AudioCtx) return;
+    const ctx = new AudioCtx();
+    const master = ctx.createGain();
+    master.gain.setValueAtTime(0.0001, ctx.currentTime);
+    master.connect(ctx.destination);
+
+    // Cuerda final tipo Deep Note (re mayor amplio) y osciladores que convergen.
+    const objetivos = [
+        73.42, 110.00, 146.83, 220.00, 293.66, 369.99, 440.00, 587.33, 739.99, 880.00,
+        87.31, 174.61, 261.63, 349.23, 523.25, 698.46
+    ];
+    const cantidad = 30;
+    const duracion = 7.5;
+    const ahora = ctx.currentTime;
+
+    for (let i = 0; i < cantidad; i += 1) {
+        const osc = ctx.createOscillator();
+        const ganancia = ctx.createGain();
+        osc.type = "sawtooth";
+
+        // Comienza en frecuencias bajas/aleatorias y converge al acorde.
+        const inicio = 120 + Math.random() * 280;
+        const objetivo = objetivos[i % objetivos.length] * (1 + (Math.random() - 0.5) * 0.003);
+        osc.frequency.setValueAtTime(inicio, ahora);
+        osc.frequency.exponentialRampToValueAtTime(Math.max(80, inicio * (0.8 + Math.random() * 0.4)), ahora + 1.8);
+        osc.frequency.exponentialRampToValueAtTime(objetivo, ahora + duracion - 1.2);
+
+        // Paneo suave para dar amplitud.
+        const panner = ctx.createStereoPanner ? ctx.createStereoPanner() : null;
+        if (panner) {
+            panner.pan.setValueAtTime((Math.random() * 2) - 1, ahora);
+            osc.connect(ganancia);
+            ganancia.connect(panner);
+            panner.connect(master);
+        } else {
+            osc.connect(ganancia);
+            ganancia.connect(master);
+        }
+
+        const nivel = 0.012 + Math.random() * 0.008;
+        ganancia.gain.setValueAtTime(0.0001, ahora);
+        ganancia.gain.linearRampToValueAtTime(nivel, ahora + 2.5);
+        ganancia.gain.setValueAtTime(nivel, ahora + duracion - 1.5);
+        ganancia.gain.exponentialRampToValueAtTime(0.0001, ahora + duracion);
+
+        osc.start(ahora);
+        osc.stop(ahora + duracion + 0.05);
+    }
+
+    // Volumen maestro: subida lenta, sostén, caída.
+    master.gain.linearRampToValueAtTime(0.55, ahora + 3.0);
+    master.gain.setValueAtTime(0.55, ahora + duracion - 1.3);
+    master.gain.exponentialRampToValueAtTime(0.0001, ahora + duracion);
+
+    // Cierre del contexto para no dejarlo colgado.
+    setTimeout(() => {
+        ctx.close().catch(() => {});
+    }, (duracion + 0.5) * 1000);
+}
+
+// ------------------------------------------------------------
 // INICIO
 // ------------------------------------------------------------
 
@@ -1589,6 +1704,7 @@ document.addEventListener("DOMContentLoaded", () => {
     conectarWebSocket();
     cargarHistorial();
     inicializarAdministracion();
+    inicializarHuevosDePascua();
     setInterval(revisarEstado, CHECK_ESTADO_MS);
     setInterval(cargarHistorial, CARGAR_HISTORIAL_MS);
 });
