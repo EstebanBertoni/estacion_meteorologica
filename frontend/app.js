@@ -28,6 +28,9 @@ const STALE_MS = 30000;
 // Muestras que guarda cada tarjeta para su sparkline.
 const HISTORIA_MAX = 100;
 
+// Zona horaria de la estación (GMT-3, sin horario de verano).
+const ZONA_HORARIA = "America/Argentina/Buenos_Aires";
+
 // Intervalo de revisión del estado (stale/offline).
 const CHECK_ESTADO_MS = 5000;
 
@@ -274,6 +277,30 @@ function formatearFecha(valor) {
     return fecha.toLocaleString("es-AR", {
         dateStyle: "short",
         timeStyle: "medium",
+        timeZone: ZONA_HORARIA,
+    });
+}
+
+// Convierte un timestamp UTC del backend a texto en GMT-3.
+function formatearHoraGMT3(valor) {
+    if (!valor) return "-";
+    const fecha = new Date(valor);
+    if (Number.isNaN(fecha.getTime())) return String(valor).slice(11, 19) || String(valor);
+    return fecha.toLocaleTimeString("es-AR", {
+        hour12: false,
+        timeStyle: "medium",
+        timeZone: ZONA_HORARIA,
+    });
+}
+
+function formatearFechaHoraGMT3(valor) {
+    if (!valor) return "-";
+    const fecha = new Date(valor);
+    if (Number.isNaN(fecha.getTime())) return String(valor);
+    return fecha.toLocaleString("es-AR", {
+        dateStyle: "short",
+        timeStyle: "medium",
+        timeZone: ZONA_HORARIA,
     });
 }
 
@@ -869,15 +896,26 @@ function dibujarGrafico(def, serie, minimo, maximo) {
     }
 
     const filas = [...ultimasFilas].reverse();
-    const paso = serie.length <= 6 ? 1 : 2;
+    // Con 100 muestras no caben todas las etiquetas: se reparten según el
+    // ancho disponible y se descartan las que quedarían demasiado juntas.
+    const minSeparacionPx = 80; // una hora HH:MM:SS ocupa ~50 px + margen
+    const paso = Math.max(1, Math.ceil((minSeparacionPx / anchoUtil) * (serie.length - 1)));
+    const indicesEtiqueta = new Set([0, serie.length - 1]);
+    for (let i = paso; i < serie.length - 1; i += paso) indicesEtiqueta.add(i);
+    const ordenados = [...indicesEtiqueta].sort((a, b) => a - b);
+    for (let k = ordenados.length - 2; k >= 0; k -= 1) {
+        if (x(ordenados[k + 1]) - x(ordenados[k]) < minSeparacionPx) {
+            indicesEtiqueta.delete(ordenados[k]);
+        }
+    }
     serie.forEach((valor, indice) => {
-        if (indice % paso !== 0 && indice !== serie.length - 1) return;
-        const hora = filas[indice]?.fecha_hora
-            ? String(filas[indice].fecha_hora).slice(11, 19)
-            : "—";
-        svg += `<text x="${x(indice).toFixed(1)}" y="${alto - 26}" text-anchor="middle" font-size="10" style="fill: var(--sub)">${hora}</text>`;
+        if (!indicesEtiqueta.has(indice)) return;
+        const ultimo = indice === serie.length - 1;
+        const hora = formatearHoraGMT3(filas[indice]?.fecha_hora);
+        const anclaje = indice === 0 ? "start" : (ultimo ? "end" : "middle");
+        svg += `<text x="${x(indice).toFixed(1)}" y="${alto - 26}" text-anchor="${anclaje}" font-size="10" style="fill: var(--sub)">${hora}</text>`;
     });
-    svg += `<text x="${ancho / 2}" y="${alto - 6}" text-anchor="middle" font-size="11" style="fill: var(--sub)">hora UTC</text>`;
+    svg += `<text x="${ancho / 2}" y="${alto - 6}" text-anchor="middle" font-size="11" style="fill: var(--sub)">hora local (GMT-3)</text>`;
 
     const coordenadas = serie
         .map((valor, indice) => `${x(indice).toFixed(1)},${y(valor).toFixed(1)}`)
@@ -905,7 +943,7 @@ function dibujarTabla(def) {
         numero.textContent = String(indice + 1);
 
         const fecha = document.createElement("td");
-        fecha.textContent = fila.fecha_hora ?? "—";
+        fecha.textContent = formatearFechaHoraGMT3(fila.fecha_hora);
 
         const valor = document.createElement("td");
         const numeroValor = valorFila(fila, def.clave);
