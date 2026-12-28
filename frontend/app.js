@@ -26,7 +26,7 @@
 const STALE_MS = 30000;
 
 // Muestras que guarda cada tarjeta para su sparkline.
-const HISTORIA_MAX = 40;
+const HISTORIA_MAX = 100;
 
 // Intervalo de revisión del estado (stale/offline).
 const CHECK_ESTADO_MS = 5000;
@@ -43,7 +43,7 @@ const ALARMA_AUDIO_RUTA = "/frontend/assets/alarma.mp3";
 const ALARMA_COOLDOWN_MS = 60000;
 
 // Ruta relativa: el dashboard se sirve desde el mismo backend.
-const URL_HISTORIAL = "/api/v1/historial?limite=10";
+const URL_HISTORIAL = "/api/v1/historial?limite=100";
 
 // ------------------------------------------------------------
 // DEFINICIÓN DE TARJETAS
