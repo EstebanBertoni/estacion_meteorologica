@@ -81,6 +81,7 @@ const TARJETAS = [
 
     { clave: "vel_viento",         titulo: "Velocidad del viento",       unidad: "Km/h", decimales: 2, color:"var(--brand-3)", grupo: "Viento",   ayuda:"Modelo Open-Meteo (no medición local)"},
     { clave: "raf_viento",         titulo: "Rafagas de viento",          unidad: "Km/h", decimales: 2, color:"var(--brand-3)", grupo: "Viento",   ayuda:"Ráfagas del modelo Open-Meteo en Km/h"},
+    { clave: "viento_direccion",    titulo: "Dirección del viento",       unidad: "°",    decimales: 0, color:"var(--brand-3)", grupo: "Viento",   ayuda:"Dirección de donde viene el viento (0°=N, 90°=E, 180°=S, 270°=O). Modelo Open-Meteo"},
     { clave: "Max_viento",         titulo: "Velocidad Maxima de viento", unidad: "Km/h", decimales: 2, color:"var(--brand-3)", grupo: "Viento",   ayuda:"Máximo diario del modelo Open-Meteo"},
 
     { clave: "lux",                titulo: "Luz", unidad: " lx", decimales: 2, color:"var(--brand-4)", grupo: "Luz", ayuda: "Iluminancia medida por el BH1750 (sensor local)"},
@@ -117,13 +118,14 @@ const MAPA_HISTORIAL = {
     t_chip: "t_chip",
     vel_viento: "viento_velocidad",
     raf_viento: "viento_rafaga",
+    viento_direccion: "viento_direccion",
     lluvia_mm_h: "lluvia_mm_h",
 };
 
 // Salida del MODELO Open-Meteo, nunca medición instrumental local.
 const CLAVES_MODELO = new Set([
     "lluvia_mm_h", "acum_lluvia", "prob_lluvia",
-    "vel_viento", "raf_viento", "Max_viento",
+    "vel_viento", "raf_viento", "viento_direccion", "Max_viento",
 ]);
 
 // ------------------------------------------------------------
