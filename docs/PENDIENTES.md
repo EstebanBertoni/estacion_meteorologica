@@ -12,7 +12,7 @@ despliegue/validación en servidor, mejoras UI/UX y backlog funcional.
 | 6 | Inicio de sesión y administración remota | Seguridad + UX | Verificado | Login, cookie, endpoints protegidos y panel funcionando en vivo |
 | 7 | Recursos del sistema en tiempo real | Observabilidad | Verificado | `/api/v1/admin/sistema`, `/ws/sistema`, panel y respaldo manual funcionando |
 | 8 | Temperatura del chip y gráfico histórico | Sensores + UI | Verificado | `t_chip` llega por MQTT, se guarda en SQLite y se muestra en dashboard |
-| 9 | Prioridad SIGA: ventana de antigüedad a 12 h | Backend | Aplicado localmente | Falta confirmar valor definitivo (6 h o 12 h) y commitear/mergear |
+| 9 | Prioridad SIGA: ventana de antigüedad a 12 h | Backend | Verificado | MAX_EDAD_DATO_S=12h en siga.py (commit 132221a); confirmar si se quiere bajar a 6 h |
 | 10 | URL local en lugar de IP | UX/Red | Pendiente | Elegir nombre/alcance/resolución (`.local`, DNS router, hosts, proxy) |
 | 11 | Ingesta de datos abiertos (fuentes públicas) | Datos | Pendiente | Definir endpoints concretos (SMN/INTA/CONAE/IGN) y módulos |
 | 12 | Validación de confiabilidad de la estación | Calidad de datos | Pendiente | Depende de etapa 11; comparar local vs referencia |
@@ -287,6 +287,8 @@ Implementado en frontend:
 **Falta / pendiente:**
 - Hacer `git pull` en Debian y recargar con **Ctrl+F5** para confirmar que cargue el fix (`c8091e4`).
 - Validar en navegador real: carga de datos por WS, botón **Ingresar**, hero/tabs, badges, brújula, arco solar, luna, medidores, ΔT/ΔP 3 h, export CSV, tooltip del gráfico.
+- (Nuevo) Dashboard consulta /health al cargar y muestra estado de estación/recuperación/fallback en el hero.
+- (Nuevo) Login muestra mensaje claro cuando no puede conectar con el backend (URL/IP/servicio).
 - Validar layout móvil/desktop y tema claro/oscuro con el nuevo header/hero.
 - Confirmar que ΔP 3 h aparece cuando hay histórico suficiente (depende de muestras en DB/historial).
 - Revisar/limpiar CSS de overrides UI/UX (está funcional pero desprolijo).

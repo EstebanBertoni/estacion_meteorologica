@@ -105,9 +105,9 @@ body::after {
 /* ---------------- Selector de tema ---------------- */
 
 .selector-tema {
-  position: fixed;
-  top: 14px;
-  right: 16px;
+  position: relative;
+  top: auto;
+  right: auto;
   z-index: 20;
   display: inline-flex;
   align-items: stretch;
