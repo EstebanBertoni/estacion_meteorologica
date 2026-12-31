@@ -46,7 +46,7 @@ const ALARMA_AUDIO_RUTA = "/frontend/assets/alarma.mp3";
 const ALARMA_COOLDOWN_MS = 60000;
 
 // Ruta relativa: el dashboard se sirve desde el mismo backend.
-const URL_HISTORIAL = "/api/v1/historial?limite=100";
+const URL_HISTORIAL = "/api/v1/historial?limite=200";
 
 // ------------------------------------------------------------
 // DEFINICIÓN DE TARJETAS
@@ -75,7 +75,8 @@ const TARJETAS = [
 
     { clave: "presion",            titulo: "Presión",            unidad: " hPa",  decimales: 2,  color: "var(--brand-2)",  grupo: "Presión", ayuda: "Presión absoluta medida" },
     { clave: "presion_mar",        titulo: "Presión nivel mar",  unidad: " hPa",  decimales: 1,  color: "var(--brand-2)",  grupo: "Presión", ayuda: "Presión reducida a 0 m — comparable entre estaciones" },
-    { clave: "altitud",            titulo: "Altitud",            unidad: " m",    decimales: 0,  color: "var(--brand-2)",  grupo: "Presión", ayuda: "Altitud fija de la estación (constante)" },
+    { clave: "delta_t_sensores",   titulo: "ΔT DHT22/BMP180",           unidad: " °C",   decimales: 2, color: "var(--brand-8)",     grupo: "Presión",     ayuda: "Diferencia absoluta entre sensores de temperatura (validación cruzada)"},
+    { clave: "delta_p_3h",         titulo: "Tendencia barométrica 3 h", unidad: " hPa",  decimales: 1, color: "var(--brand-6)",     grupo: "Presión",     ayuda: "ΔP en 3 horas (criterio OMM): bajando/subiendo/estable"},
     { clave: "base_nubes",         titulo: "Base de nubes",      unidad: " m",    decimales: 0,  color: "var(--brand-2)",  grupo: "Presión", ayuda: "Altura estimada ≈ 125 m por °C de spread" },
     { clave: "densidad_aire",      titulo: "Densidad del aire",  unidad: " kg/m³", decimales: 3, color: "var(--brand-2)",  grupo: "Presión", ayuda: "Aire húmedo: seco + vapor" },
 
@@ -379,17 +380,15 @@ function valorFila(fila, clave) {
 }
 
 function valoresSerie(clave) {
-    const filas = [...ultimasFilas].reverse(); // cronológico: viejo → nuevo
+    const filas = [...ultimasFilas].reverse(); // cronológico: viejo -> nuevo
     if (MAPA_HISTORIAL[clave] || DERIVADAS[clave]) {
         return filas
             .map((fila) => valorFila(fila, clave))
             .filter((valor) => valor !== null);
     }
-    // Agregados y campos sin histórico: línea plana con el valor real recibido.
-    const valor = num(ultimoDatos[clave]);
-    return esNumero(valor) ? filas.map(() => valor) : [];
+    // Sin histórico real: no inventar una línea plana.
+    return [];
 }
-
 function valorActual(def, serie) {
     const valor = num(ultimoDatos[def.clave]);
     if (valor !== null) return valor;
@@ -406,10 +405,50 @@ function procedencia(fila, def) {
 // CONSTRUCCIÓN DEL DASHBOARD
 // ------------------------------------------------------------
 
+const TABS_GRUPOS = {
+    resumen:   new Set(["Temperatura","Humedad","Presión"]),
+    atmosfera: new Set(["Temperatura","Humedad","Presión","Luz"]),
+    viento:    new Set(["Viento","Lluvia"]),
+    dia:       new Set(["Día"]),
+    sistema:   new Set(["Conexión","ESP32"]),
+};
+const RESUMEN_CLAVES = new Set(["t_dht","sensacion_termica","humedad","presion","delta_p_3h","delta_t_sensores","vel_viento","lluvia_mm_h"]);
+
+let tabActiva = "resumen";
+
+function aplicarTab(tab) {
+    tabActiva = tab;
+    document.querySelectorAll('.tab[data-tab]').forEach(btn => {
+        const activa = btn.dataset.tab === tab;
+        btn.classList.toggle('activa', activa);
+        btn.setAttribute('aria-selected', String(activa));
+        btn.setAttribute('tabindex', activa ? '0' : '-1');
+    });
+    document.querySelectorAll('.group[data-grupo]').forEach(sec => {
+        const grupo = sec.dataset.grupo;
+        const mostrar = TABS_GRUPOS[tab] ? TABS_GRUPOS[tab].has(grupo) : true;
+        sec.hidden = !mostrar;
+        sec.querySelectorAll('.card[data-clave]').forEach(card => {
+            if (tab === 'resumen') {
+                card.hidden = !RESUMEN_CLAVES.has(card.dataset.clave);
+            } else {
+                card.hidden = false;
+            }
+        });
+        if (mostrar) {
+            const alguna = [...sec.querySelectorAll('.card[data-clave]')].some(c => !c.hidden);
+            sec.hidden = !alguna;
+        }
+    });
+}
+
 function construirDashboard() {
     if (!dashboard) return;
 
-    // Agrupar tarjetas por su campo "grupo", conservando el orden.
+    document.querySelectorAll('.tab[data-tab]').forEach(btn => {
+        btn.addEventListener('click', () => aplicarTab(btn.dataset.tab));
+    });
+
     const grupos = new Map();
     TARJETAS.forEach(t => {
         if (!grupos.has(t.grupo)) grupos.set(t.grupo, []);
@@ -422,6 +461,7 @@ function construirDashboard() {
     grupos.forEach((tarjetas, nombreGrupo) => {
         const seccion = document.createElement("section");
         seccion.className = "group";
+        seccion.dataset.grupo = nombreGrupo;
         seccion.style.setProperty("--c", tarjetas[0].color);
 
         const h2 = document.createElement("h2");
@@ -430,356 +470,63 @@ function construirDashboard() {
 
         const grid = document.createElement("div");
         grid.className = "grid";
-        tarjetas.forEach(def => grid.appendChild(crearTarjeta(def, orden++)));
+
+        tarjetas.forEach(def => {
+            orden++;
+            const card = document.createElement("button");
+            card.type = "button";
+            card.className = "card skeleton";
+            card.style.setProperty("--c", def.color);
+            card.style.setProperty("--tarjeta-delay", `${((orden - 1) * 0.05).toFixed(2)}s`);
+            card.dataset.grupo = nombreGrupo;
+            card.dataset.clave = def.clave;
+            card.setAttribute("aria-pressed", "false");
+            card.setAttribute("aria-label", `${def.titulo}: sin datos`);
+            card.title = `${def.titulo}: ${def.ayuda}`;
+
+            const esModelo = CLAVES_MODELO.has(def.clave);
+            const badge = esModelo
+                ? '<span class="procedencia-badge modelo" data-grupo="'+nombreGrupo+'">MODELO</span>'
+                : '<span class="procedencia-badge local" data-grupo="'+nombreGrupo+'">LOCAL</span>';
+
+            card.innerHTML = `
+                <div class="card-top">
+                    <p class="card-label"><span class="card-titulo">${def.titulo}</span><span class="card-info" aria-hidden="true" title="${def.ayuda}">ⓘ</span></p>
+                    ${badge}
+                </div>
+                <p class="value-row"><span class="value">--</span><span class="unit">${def.unidad}</span></p>
+                <p class="trend"></p>
+                <div class="card-extra" aria-hidden="true"></div>
+                <svg class="spark" viewBox="0 0 100 28" preserveAspectRatio="none" aria-hidden="true">
+                    <polyline class="spark-line" points="" fill="none" stroke-width="2"
+                        stroke-linejoin="round" stroke-linecap="round"></polyline>
+                </svg>
+                <p class="rango"></p>
+            `;
+
+            card.addEventListener("click", () => seleccionarTarjeta(def));
+
+            elementos.set(def.clave, {
+                def,
+                card,
+                valor: card.querySelector(".value"),
+                unidad: card.querySelector(".unit"),
+                trend: card.querySelector(".trend"),
+                polyline: card.querySelector(".spark-line"),
+                rango: card.querySelector(".rango"),
+                extra: card.querySelector(".card-extra"),
+                badge: card.querySelector(".procedencia-badge"),
+            });
+
+            grid.appendChild(card);
+        });
 
         seccion.appendChild(grid);
         contenedor.appendChild(seccion);
     });
+
+    aplicarTab('resumen');
 }
-
-function crearTarjeta(def, indice) {
-    const card = document.createElement("button");
-    card.type = "button";
-    card.className = "card";
-    card.dataset.clave = def.clave;
-    card.setAttribute("aria-pressed", "false");
-    card.style.setProperty("--c", def.color);
-    card.style.setProperty(
-        "--tarjeta-delay",
-        `${(0.05 + indice * 0.045).toFixed(3)}s`
-    );
-
-    // Título + tooltip con la explicación de la variable
-    const titulo = document.createElement("div");
-    titulo.className = "card-title";
-    const texto = document.createElement("span");
-    texto.textContent = def.titulo;
-    const ayuda = document.createElement("span");
-    ayuda.title = def.ayuda;
-    ayuda.textContent = "ⓘ";
-    titulo.append(texto, ayuda);
-
-    // Valor (con clase .val para el shimmer del estado .loading)
-    const valor = document.createElement("div");
-    valor.className = "card-value";
-    const val = document.createElement("span");
-    val.className = "val";
-    val.textContent = "--";
-    const unit = document.createElement("span");
-    unit.className = "unit";
-    unit.textContent = def.unidad;
-    valor.append(val, unit);
-
-    // Tendencia (se llena con cada actualización)
-    const trend = document.createElement("span");
-    trend.className = "trend";
-    valor.appendChild(trend);
-
-    // Sparkline: SVG con un polyline que se redibuja por muestra
-    const spark = document.createElementNS("http://www.w3.org/2000/svg", "svg");
-    spark.setAttribute("class", "spark");
-    spark.setAttribute("viewBox", "0 0 100 30");
-    spark.setAttribute("preserveAspectRatio", "none");
-    spark.setAttribute("aria-hidden", "true");
-    const polyline = document.createElementNS("http://www.w3.org/2000/svg", "polyline");
-    spark.appendChild(polyline);
-
-    const rango = document.createElement("div");
-    rango.className = "range";
-
-    card.append(titulo, valor, spark, rango);
-    card.addEventListener("click", () => seleccionarTarjeta(def));
-
-    elementos.set(def.clave, {
-        card, val, unit, trend, polyline, rango, def, anterior: null,
-    });
-    return card;
-}
-
-// ------------------------------------------------------------
-// ACTUALIZACIÓN CON DATOS DEL WEBSOCKET
-// ------------------------------------------------------------
-
-function actualizarDashboard(datos) {
-    const ahora = Date.now();
-    ultimoDatoMs = ahora;
-    ultimoDatos = { ...ultimoDatos, ...datos };
-
-    TARJETAS.forEach(def => {
-        const el = elementos.get(def.clave);
-        if (!el) return;
-
-        const valor = datos[def.clave];
-        actualizarValor(el, valor);
-
-        if (esNumero(valor)) {
-            actualizarTendencia(el, valor);
-            actualizarSparkline(el, valor);
-            actualizarRango(el, valoresSerie(def.clave));
-        } else {
-            el.trend.textContent = "";
-            el.trend.className = "trend";
-            el.polyline.setAttribute("points", "");
-            el.rango.textContent = "";
-        }
-    });
-
-    // Quitar el esqueleto de carga al primer dato real
-    if (dashboard) dashboard.classList.remove("loading");
-
-    // Footer: última medición (timestamp de adquisición o recepción)
-    const lastUpdate = document.getElementById("last-update");
-    if (lastUpdate && datos.timestamp) {
-        const origenes = {
-            "open-meteo (fallback)": " · fallback Open-Meteo",
-            "SIGA-INTA (fallback)": " · fallback SIGA-INTA",
-        };
-        const origen = origenes[datos.fuente_sensores] || "";
-        lastUpdate.textContent = formatearFecha(datos.timestamp) + origen;
-    }
-
-    if (tarjetaSeleccionada) dibujarDetalle(tarjetaSeleccionada, true);
-
-    if ("alertas" in datos) actualizarAlertas(datos.alertas);
-}
-
-// ------------------------------------------------------------
-// ALERTAS VISUALES
-// ------------------------------------------------------------
-
-// Muestra los mensajes que calcula el backend (mismo texto que el log).
-// Si el usuario cierra el banner, permanece oculto hasta que cambie la
-// lista; cuando se desactivan todas las alertas, se reinicia el estado.
-function actualizarAlertas(alertas) {
-    if (!alertasDiv || !alertasLista) return;
-
-    const lista = Array.isArray(alertas)
-        ? alertas.filter(mensaje => typeof mensaje === "string" && mensaje.trim())
-        : [];
-
-    if (!lista.length) {
-        alertasDiv.hidden = true;
-        alertasLista.replaceChildren();
-        firmaAlertas = "";
-        return;
-    }
-
-    const firma = lista.join(" | ");
-
-    // Ya visible con el mismo contenido, o cerrado por el usuario: no tocar.
-    if (firma === firmaAlertas) return;
-
-    alertasLista.replaceChildren(...lista.map(mensaje => {
-        const item = document.createElement("li");
-        item.textContent = mensaje;
-        return item;
-    }));
-
-    firmaAlertas = firma;
-    alertasDiv.hidden = false;
-    alertasDiv.classList.remove("entrando");
-    void alertasDiv.offsetWidth;   // reinicia la animación de entrada
-    alertasDiv.classList.add("entrando");
-
-    reproducirAlarma();
-}
-
-// ------------------------------------------------------------
-// ALARMA SONORA EN EL NAVEGADOR
-// ------------------------------------------------------------
-
-let audioAlarma = null;
-let sonidoActivado = false;
-let ultimaAlarmaSonidoMs = 0;
-
-function reproducirAlarma() {
-    if (!sonidoActivado) return;
-
-    const ahora = Date.now();
-    if (ahora - ultimaAlarmaSonidoMs < ALARMA_COOLDOWN_MS) return;
-    ultimaAlarmaSonidoMs = ahora;
-
-    try {
-        if (!audioAlarma) {
-            audioAlarma = new Audio(ALARMA_AUDIO_RUTA);
-            audioAlarma.preload = "auto";
-        }
-        audioAlarma.currentTime = 0;
-        const promesa = audioAlarma.play();
-        if (promesa && typeof promesa.catch === "function") {
-            promesa.catch(error => {
-                console.warn("[ALERTA] No se pudo reproducir el audio:", error);
-            });
-        }
-    } catch (error) {
-        console.warn("[ALERTA] No se pudo reproducir el audio:", error);
-    }
-}
-
-const btnSonido = document.getElementById("btnSonido");
-if (btnSonido) {
-    btnSonido.addEventListener("click", () => {
-        sonidoActivado = !sonidoActivado;
-        btnSonido.textContent = sonidoActivado ? "Sonido: on" : "Sonido: off";
-        btnSonido.setAttribute("aria-pressed", String(sonidoActivado));
-        btnSonido.classList.toggle("activo", sonidoActivado);
-
-        if (sonidoActivado && firmaAlertas) {
-            // El clic habilita el audio en el navegador y permite probarlo
-            // si ya hay una alerta activa.
-            reproducirAlarma();
-        }
-    });
-}
-
-if (alertasCerrar) {
-    alertasCerrar.addEventListener("click", () => {
-        if (!alertasDiv) return;
-        alertasDiv.hidden = true;
-        // firmaAlertas se conserva: si no cambia la lista, no reaparece.
-    });
-}
-
-function actualizarValor(el, valor) {
-    if (valor === null || valor === undefined || valor === "") {
-        el.val.textContent = "--";
-        return;
-    }
-
-    // Salida/puesta del sol, fase lunar y calidad Wi-Fi llegan como texto.
-    if (!esNumero(valor)) {
-        const texto = String(valor);
-        if (el.val.textContent !== texto) {
-            el.val.textContent = texto;
-            el.val.classList.remove("flash");
-            void el.val.offsetWidth;
-            el.val.classList.add("flash");
-            setTimeout(() => el.val.classList.remove("flash"), duracion(800));
-        }
-        return;
-    }
-
-    const texto = Number(valor).toFixed(el.def.decimales);
-    if (el.val.textContent !== texto) {
-        el.val.textContent = texto;
-        el.val.classList.remove("flash");
-        // Forzar reflow para que la animación se reinicie en cada cambio
-        void el.val.offsetWidth;
-        el.val.classList.add("flash");
-        setTimeout(() => el.val.classList.remove("flash"), duracion(800));
-    }
-}
-
-function actualizarTendencia(el, valor) {
-    if (!esNumero(valor)) { el.trend.textContent = ""; return; }
-
-    const actual = Number(valor);
-    if (el.anterior === null || Number.isNaN(el.anterior)) {
-        el.trend.textContent = "";
-    } else if (actual > el.anterior) {
-        el.trend.textContent = "▲";
-        el.trend.className = "trend up";
-    } else if (actual < el.anterior) {
-        el.trend.textContent = "▼";
-        el.trend.className = "trend down";
-    } else {
-        el.trend.textContent = "–";
-        el.trend.className = "trend";
-    }
-
-    el.anterior = actual;
-}
-
-function actualizarSparkline(el, valor) {
-    if (!esNumero(valor)) return;
-
-    const historial = historiales.get(el.def.clave);
-    historial.push(Number(valor));
-    if (historial.length > HISTORIA_MAX) historial.shift();
-
-    if (historial.length < 2) return;
-
-    const min = Math.min(...historial);
-    const max = Math.max(...historial);
-    const rango = (max - min) || 1;   // si todos iguales, línea plana
-
-    // Normalizar cada muestra a un punto dentro del viewBox 100x30
-    const puntos = historial.map((v, i) => {
-        const x = (i / (historial.length - 1)) * 100;
-        const y = 28 - ((v - min) / rango) * 26;   // margen 2 px arriba/abajo
-        return `${x.toFixed(1)},${y.toFixed(1)}`;
-    }).join(" ");
-
-    el.polyline.setAttribute("points", puntos);
-}
-
-function actualizarRango(el, serie) {
-    const def = el.def;
-    el.rango.className = "range";
-
-    if (!serie.length) {
-        el.rango.textContent = esNumero(valorActual(def, serie))
-            ? "sin histórico disponible"
-            : "";
-        return;
-    }
-
-    const min = Math.min(...serie);
-    const max = Math.max(...serie);
-    let texto = `mín ${formatear(min, def.decimales)} · máx ${formatear(max, def.decimales)}`;
-
-    if (def.clave === "rssi") {
-        const valor = valorActual(def, serie);
-        if (esNumero(valor)) {
-            if (valor >= -60) {
-                el.rango.classList.add("q-excelente");
-                texto += " · Excelente";
-            } else if (valor >= -70) {
-                el.rango.classList.add("q-buena");
-                texto += " · Buena";
-            } else if (valor >= -80) {
-                el.rango.classList.add("q-regular");
-                texto += " · Regular";
-            } else {
-                el.rango.classList.add("q-debil");
-                texto += " · Débil";
-            }
-        }
-    }
-
-    el.rango.textContent = texto;
-}
-
-// ------------------------------------------------------------
-// HISTÓRICO PARA EL DETALLE
-// ------------------------------------------------------------
-
-async function cargarHistorial() {
-    try {
-        const respuesta = await fetch(URL_HISTORIAL, { cache: "no-store" });
-        if (!respuesta.ok) throw new Error(`HTTP ${respuesta.status}`);
-
-        const filas = await respuesta.json();
-        if (!Array.isArray(filas) || filas.length === 0) {
-            throw new Error("el backend no devolvió mediciones");
-        }
-
-        ultimasFilas = filas;
-        TARJETAS.forEach(def => {
-            const el = elementos.get(def.clave);
-            if (el) actualizarRango(el, valoresSerie(def.clave));
-        });
-        if (tarjetaSeleccionada) dibujarDetalle(tarjetaSeleccionada, true);
-    } catch (error) {
-        // El WebSocket sigue alimentando el dashboard: el detalle queda vacío
-        // pero no se interrumpe la telemetría en vivo.
-        console.warn("[HISTORIAL] No se pudo cargar:", error.message);
-    }
-}
-
-// ------------------------------------------------------------
-// DETALLE: GRÁFICO + ÚLTIMAS 10 MEDICIONES DE LA TARJETA ELEGIDA
-// ------------------------------------------------------------
 
 function seleccionarTarjeta(def) {
     tarjetaSeleccionada = def;
@@ -872,11 +619,14 @@ function dibujarDetalle(def, silencioso) {
 
 function dibujarGrafico(def, serie, minimo, maximo) {
     if (!serie.length) {
-        graficoDiv.innerHTML =
-            '<p class="grafico-vacio">No hay valores disponibles para esta variable en las últimas mediciones.</p>';
+        const actual = ultimoDatos[def.clave];
+        const tieneActual = actual !== null && actual !== undefined && actual !== "";
+        const msg = tieneActual
+            ? 'Esta variable no tiene serie histórica en el gráfico (se muestra el valor actual/derivado).'
+            : 'No hay valores disponibles para esta variable en las últimas mediciones.';
+        graficoDiv.innerHTML = `<p class="grafico-vacio">${msg}</p>`;
         return;
     }
-
     const ancho = 720;
     const alto = 280;
     const pad = { izq: 62, der: 18, arr: 18, ab: 52 };
@@ -888,7 +638,8 @@ function dibujarGrafico(def, serie, minimo, maximo) {
     const rango = maximo - minimo || 1;
     const y = (valor) => pad.arr + altoUtil * (1 - (valor - minimo) / rango);
 
-    let svg = `<svg viewBox="0 0 ${ancho} ${alto}" role="img" aria-label="Evolución de ${def.titulo}">`;
+    let svg = `<svg class="grafico-svg" viewBox="0 0 ${ancho} ${alto}" role="img" aria-label="Evolución de ${def.titulo}">`;
+    svg += `<defs><linearGradient id="gradLinea" x1="0" x2="0" y1="0" y2="1"><stop offset="0%" stop-color="currentColor" stop-opacity="0.25"/><stop offset="100%" stop-color="currentColor" stop-opacity="0"/></linearGradient></defs>`;
 
     for (let nivel = 0; nivel <= 4; nivel++) {
         const py = pad.arr + (altoUtil * nivel) / 4;
@@ -898,9 +649,7 @@ function dibujarGrafico(def, serie, minimo, maximo) {
     }
 
     const filas = [...ultimasFilas].reverse();
-    // Con 100 muestras no caben todas las etiquetas: se reparten según el
-    // ancho disponible y se descartan las que quedarían demasiado juntas.
-    const minSeparacionPx = 80; // una hora HH:MM:SS ocupa ~50 px + margen
+    const minSeparacionPx = 80;
     const paso = Math.max(1, Math.ceil((minSeparacionPx / anchoUtil) * (serie.length - 1)));
     const indicesEtiqueta = new Set([0, serie.length - 1]);
     for (let i = paso; i < serie.length - 1; i += paso) indicesEtiqueta.add(i);
@@ -912,9 +661,8 @@ function dibujarGrafico(def, serie, minimo, maximo) {
     }
     serie.forEach((valor, indice) => {
         if (!indicesEtiqueta.has(indice)) return;
-        const ultimo = indice === serie.length - 1;
         const hora = formatearHoraGMT3(filas[indice]?.fecha_hora);
-        const anclaje = indice === 0 ? "start" : (ultimo ? "end" : "middle");
+        const anclaje = indice === 0 ? "start" : (indice === serie.length - 1 ? "end" : "middle");
         svg += `<text x="${x(indice).toFixed(1)}" y="${alto - 26}" text-anchor="${anclaje}" font-size="10" style="fill: var(--sub)">${hora}</text>`;
     });
     svg += `<text x="${ancho / 2}" y="${alto - 6}" text-anchor="middle" font-size="11" style="fill: var(--sub)">hora local (GMT-3)</text>`;
@@ -922,14 +670,63 @@ function dibujarGrafico(def, serie, minimo, maximo) {
     const coordenadas = serie
         .map((valor, indice) => `${x(indice).toFixed(1)},${y(valor).toFixed(1)}`)
         .join(" ");
+    const area = `${pad.izq.toFixed(1)},${(pad.arr + altoUtil).toFixed(1)} ` + coordenadas + ` ${(pad.izq + anchoUtil).toFixed(1)},${(pad.arr + altoUtil).toFixed(1)}`;
+    svg += `<polygon points="${area}" fill="color-mix(in srgb, var(--c) 12%, transparent)" stroke="none"/>`;
     svg += `<polyline class="linea-animada" pathLength="1" points="${coordenadas}" fill="none" stroke-width="2.5" stroke-linejoin="round" stroke-linecap="round" style="stroke: var(--c); --linea-delay: 0.12s"/>`;
 
     serie.forEach((valor, indice) => {
         const ultimo = indice === serie.length - 1;
-        svg += `<circle class="punto-animado${ultimo ? " punto-actual" : ""}" cx="${x(indice).toFixed(1)}" cy="${y(valor).toFixed(1)}" r="${ultimo ? 4.5 : 3.2}" style="fill: var(--c); --punto-delay:${(0.3 + indice * 0.05).toFixed(3)}s"><title>${def.titulo}: ${formatear(valor, def.decimales)}${def.unidad}</title></circle>`;
+        svg += `<circle class="punto-animado${ultimo ? " punto-actual" : ""}" cx="${x(indice).toFixed(1)}" cy="${y(valor).toFixed(1)}" r="${ultimo ? 4.5 : 3.2}" style="fill: var(--c); --punto-delay:${(0.3 + Math.min(indice, 20) * 0.02).toFixed(3)}s"><title>${def.titulo}: ${formatear(valor, def.decimales)}${def.unidad}</title></circle>`;
     });
 
-    graficoDiv.innerHTML = svg + "</svg>";
+    // overlay for crosshair
+    svg += `<line id="crossX" x1="0" y1="${pad.arr}" x2="0" y2="${pad.arr+altoUtil}" stroke="var(--sub)" stroke-width="1" stroke-dasharray="4 3" opacity="0"/>`;
+    svg += `<circle id="crossDot" cx="0" cy="0" r="5" fill="var(--c)" stroke="var(--card)" stroke-width="2" opacity="0"/>`;
+    svg += `<rect id="crossZone" x="${pad.izq}" y="${pad.arr}" width="${anchoUtil}" height="${altoUtil}" fill="transparent"/>`;
+    svg += `</svg>`;
+
+    graficoDiv.innerHTML = `<div class="grafico-wrap">${svg}<div class="grafico-tooltip" id="graficoTooltip" hidden></div></div>`;
+
+    const wrap = graficoDiv.querySelector('.grafico-wrap');
+    const svgElNode = graficoDiv.querySelector('svg');
+    const tooltip = graficoDiv.querySelector('#graficoTooltip');
+    const crossX = graficoDiv.querySelector('#crossX');
+    const crossDot = graficoDiv.querySelector('#crossDot');
+    const zone = graficoDiv.querySelector('#crossZone');
+    if (!wrap || !svgElNode || !tooltip || !zone) return;
+
+    function mostrarTooltip(clientX) {
+        const rect = svgElNode.getBoundingClientRect();
+        const relX = (clientX - rect.left) / rect.width * ancho;
+        const clamped = Math.max(pad.izq, Math.min(pad.izq + anchoUtil, relX));
+        const t = (clamped - pad.izq) / (anchoUtil || 1);
+        const idx = Math.round(t * (serie.length - 1));
+        const val = serie[idx];
+        const px = x(idx);
+        const py = y(val);
+        crossX.setAttribute('x1', px.toFixed(1));
+        crossX.setAttribute('x2', px.toFixed(1));
+        crossX.setAttribute('opacity', '0.7');
+        crossDot.setAttribute('cx', px.toFixed(1));
+        crossDot.setAttribute('cy', py.toFixed(1));
+        crossDot.setAttribute('opacity', '1');
+        const fila = filas[idx];
+        const hora = formatearFechaHoraGMT3(fila?.fecha_hora);
+        tooltip.hidden = false;
+        tooltip.innerHTML = `<strong>${formatear(val, def.decimales)}${def.unidad}</strong><span>${hora}</span><span class="grafico-tooltip-fuente">${procedencia(fila || {}, def)}</span>`;
+        const leftPct = (px / ancho) * 100;
+        tooltip.style.left = leftPct + '%';
+        tooltip.style.top = ((py / alto) * 100) + '%';
+    }
+    function ocultarTooltip() {
+        tooltip.hidden = true;
+        crossX.setAttribute('opacity','0');
+        crossDot.setAttribute('opacity','0');
+    }
+    zone.addEventListener('mousemove', (e) => mostrarTooltip(e.clientX));
+    zone.addEventListener('mouseleave', ocultarTooltip);
+    zone.addEventListener('touchmove', (e) => { if (e.touches[0]) { mostrarTooltip(e.touches[0].clientX); e.preventDefault(); } }, {passive:false});
+    zone.addEventListener('touchend', ocultarTooltip);
 }
 
 function dibujarTabla(def) {
@@ -1048,12 +845,9 @@ function conectarWebSocket() {
     // (http→ws, https→wss) sin hardcodear 127.0.0.1.
     const protocolo = window.location.protocol === "https:" ? "wss:" : "ws:";
     const url = `${protocolo}//${window.location.host}/ws/clima`;
-
-    console.log("[WEBSOCKET] Conectando a:", url);
     socket = new WebSocket(url);
 
     socket.onopen = () => {
-        console.log("[WEBSOCKET] Conectado");
         establecerEstado("ONLINE");
     };
 
@@ -1633,102 +1427,78 @@ function inicializarAdministracion() {
 }
 
 // ------------------------------------------------------------
-// HUEVOS DE PASCUA (ocultos)
-// ------------------------------------------------------------
-
-function inicializarHuevosDePascua() {
-    // ACME Corporation: 7 clics seguidos sobre el título.
-    // THX en celular: mantener presionado el título ~2 segundos.
-    const titulo = document.querySelector("h1");
-    const credito = document.getElementById("creditoOculto");
-    let clicsTitulo = 0;
-    let timerTitulo = null;
-    let timerThxPress = null;
-    if (titulo && credito) {
-        titulo.style.cursor = "default";
-        titulo.addEventListener("click", () => {
-            clicsTitulo += 1;
-            clearTimeout(timerTitulo);
-            timerTitulo = setTimeout(() => { clicsTitulo = 0; }, 1500);
-            if (clicsTitulo >= 7) {
-                clicsTitulo = 0;
-                credito.classList.toggle("visible");
-                credito.setAttribute("aria-hidden", credito.classList.contains("visible") ? "false" : "true");
-            }
-        });
-
-        const iniciarPressThx = () => {
-            clearTimeout(timerThxPress);
-            timerThxPress = setTimeout(() => {
-                timerThxPress = null;
-                clicsTitulo = 0; // evita activar el crédito por mantener presionado
-                reproducirThxDeepNote();
-            }, 2000);
-        };
-        const cancelarPressThx = () => {
-            clearTimeout(timerThxPress);
-            timerThxPress = null;
-        };
-
-        titulo.addEventListener("pointerdown", iniciarPressThx);
-        titulo.addEventListener("pointerup", cancelarPressThx);
-        titulo.addEventListener("pointerleave", cancelarPressThx);
-        titulo.addEventListener("pointercancel", cancelarPressThx);
-    }
-
-    // THX Deep Note (sintetizada): escribir "thx" fuera de campos de texto.
-    let bufferTeclas = "";
-    document.addEventListener("keydown", (evento) => {
-        const tag = (evento.target && evento.target.tagName || "").toLowerCase();
-        if (tag === "input" || tag === "textarea" || tag === "select" || evento.isComposing) return;
-        if (evento.ctrlKey || evento.metaKey || evento.altKey) return;
-        if (evento.key.length !== 1) return;
-        bufferTeclas = (bufferTeclas + evento.key.toLowerCase()).slice(-3);
-        if (bufferTeclas === "thx") {
-            bufferTeclas = "";
-            reproducirThxDeepNote();
-        }
-    });
-}
-
-const THX_AUDIO_RUTA = "/frontend/assets/thx.mp3";
-let audioThx = null;
-
-function reproducirThxDeepNote() {
-    try {
-        if (!audioThx) {
-            audioThx = new Audio(THX_AUDIO_RUTA);
-            audioThx.preload = "auto";
-            audioThx.volume = 1.0;
-        }
-
-        // Si ya estaba sonando, reinicia desde el principio.
-        audioThx.pause();
-        audioThx.currentTime = 0;
-
-        const promesa = audioThx.play();
-        if (promesa && typeof promesa.catch === "function") {
-            promesa.catch(error => {
-                console.warn("[THX] No se pudo reproducir el audio:", error);
-            });
-        }
-    } catch (error) {
-        console.warn("[THX] No se pudo reproducir el audio:", error);
-    }
-}
-
-// ------------------------------------------------------------
 // INICIO
+function descargarCsv(nombre, filas, columnas) {
+    const escape = (v) => {
+        const t = v === null || v === undefined ? '' : String(v);
+        return /[",\n;]/.test(t) ? '"' + t.replace(/"/g,'""') + '"' : t;
+    };
+    const bom = '\uFEFF';
+    const lineas = [columnas.map(c => escape(c.etiqueta)).join(',')];
+    filas.forEach(fila => {
+        lineas.push(columnas.map(c => escape(typeof c.valor === 'function' ? c.valor(fila) : fila[c.clave])).join(','));
+    });
+    const blob = new Blob([bom + lineas.join('\n')], { type: 'text/csv;charset=utf-8;' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = nombre;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    URL.revokeObjectURL(url);
+}
+
+function exportarCsvGeneral() {
+    const filas = [...ultimasFilas].reverse();
+    const columnas = [
+        { etiqueta: 'fecha_hora_gmt3', valor: f => formatearFecha(f.fecha_hora) },
+        { etiqueta: 'fecha_hora_utc', valor: f => f.fecha_hora || '' },
+        { clave: 'temp_dht', etiqueta: 'temp_dht_c' },
+        { clave: 'temp_bmp', etiqueta: 'temp_bmp_c' },
+        { clave: 'humedad', etiqueta: 'humedad_pct' },
+        { clave: 'presion', etiqueta: 'presion_hpa' },
+        { clave: 'viento_vel', etiqueta: 'viento_kmh' },
+        { clave: 'viento_dir', etiqueta: 'viento_dir_deg' },
+        { clave: 'lluvia', etiqueta: 'lluvia_mm_h' },
+        { clave: 'fuente', etiqueta: 'fuente' },
+    ];
+    descargarCsv('estacion_meteo_historial.csv', filas, columnas);
+}
+
+function exportarCsvDetalle() {
+    const def = tarjetaSeleccionada;
+    if (!def) { exportarCsvGeneral(); return; }
+    const filas = [...ultimasFilas].reverse();
+    const columnas = [
+        { etiqueta: 'fecha_hora_gmt3', valor: f => formatearFecha(f.fecha_hora) },
+        { etiqueta: 'fecha_hora_utc', valor: f => f.fecha_hora || '' },
+        { etiqueta: def.titulo + (def.unidad ? ' ('+def.unidad.trim()+')' : ''), valor: f => {
+            const v = valorFila(f, def.clave);
+            return v === null ? '' : formatear(v, def.decimales);
+        }},
+        { etiqueta: 'procedencia', valor: f => procedencia(f, def) },
+    ];
+    const nombre = 'estacion_' + def.clave.replace(/[^a-z0-9_]+/gi,'_').toLowerCase() + '.csv';
+    descargarCsv(nombre, filas, columnas);
+}
+
+function inicializarExportacion() {
+    const btn = document.getElementById('btnExportarCsv');
+    const btnDet = document.getElementById('btnExportarCsvDetalle');
+    if (btn) btn.addEventListener('click', exportarCsvGeneral);
+    if (btnDet) btnDet.addEventListener('click', exportarCsvDetalle);
+}
+
 // ------------------------------------------------------------
 
 document.addEventListener("DOMContentLoaded", () => {
-    console.log("[SYSTEM] Iniciando dashboard...");
     construirDashboard();
     if (dashboard) dashboard.classList.add("entrando");
     conectarWebSocket();
     cargarHistorial();
     inicializarAdministracion();
-    inicializarHuevosDePascua();
+    inicializarExportacion();
     setInterval(revisarEstado, CHECK_ESTADO_MS);
     setInterval(cargarHistorial, CARGAR_HISTORIAL_MS);
 });

@@ -20,30 +20,30 @@
       <div class="los-texto">
         <span class="los-sigla" aria-hidden="true">L.O.S</span>
         <span class="los-estado" id="losEstado">Señal perdida</span>
-        <span class="los-detalle" id="losDetalle">Sin conexión con el servidor. Reintentando…</span>
+        <span class="los-detalle" id="losDetalle">Sin conexión con el servidor. Reintentando.</span>
       </div>
     </div>
   </div>
 
-  <div class="selector-tema" id="selectorTema" role="group" aria-label="Tema de color">
-    <button type="button" class="opcion-tema" id="temaClaro" data-tema="light" aria-pressed="false">
-      <span class="icono-tema" aria-hidden="true">☀️</span>
-      <span class="etiqueta-tema">Claro</span>
-    </button>
-    <button type="button" class="opcion-tema" id="temaOscuro" data-tema="dark" aria-pressed="false">
-      <span class="icono-tema" aria-hidden="true">🌙</span>
-      <span class="etiqueta-tema">Oscuro</span>
-    </button>
-    <span class="deslizador-tema" aria-hidden="true"></span>
-  </div>
-
   <header>
     <div class="header-inner">
-      <div>
+      <div class="marca">
         <p class="eyebrow">Monitoreo ambiental</p>
         <h1>Estación Meteorológica</h1>
+        <p class="ubicacion-header" id="ubicacionHeader">Rafaela, Santa Fe · 90 m s. n. m.</p>
       </div>
       <div class="header-derecha">
+        <div class="selector-tema" id="selectorTema" role="group" aria-label="Tema de color">
+          <button type="button" class="opcion-tema" id="temaClaro" data-tema="light" aria-pressed="false" title="Tema claro">
+            <svg class="icono-tema" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><circle cx="12" cy="12" r="4" fill="currentColor"/><g stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><line x1="12" y1="2.5" x2="12" y2="5"/><line x1="12" y1="19" x2="12" y2="21.5"/><line x1="2.5" y1="12" x2="5" y2="12"/><line x1="19" y1="12" x2="21.5" y2="12"/><line x1="5.2" y1="5.2" x2="7" y2="7"/><line x1="17" y1="17" x2="18.8" y2="18.8"/><line x1="17" y1="7" x2="18.8" y2="5.2"/><line x1="5.2" y1="18.8" x2="7" y2="17"/></g></svg>
+            <span class="etiqueta-tema">Claro</span>
+          </button>
+          <button type="button" class="opcion-tema" id="temaOscuro" data-tema="dark" aria-pressed="false" title="Tema oscuro">
+            <svg class="icono-tema" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M14.5 2.5a8.8 8.8 0 1 0 7 14.1 7.2 7.2 0 0 1-9.1-9.1 8.7 8.7 0 0 0 2.1-5z"/></svg>
+            <span class="etiqueta-tema">Oscuro</span>
+          </button>
+          <span class="deslizador-tema" aria-hidden="true"></span>
+        </div>
         <div class="acciones-sesion">
           <button type="button" class="boton-sesion" id="btnSonido" aria-pressed="false" title="Activar alarma sonora en este navegador">Sonido: off</button>
           <span class="sesion-estado" id="sesionEstado">Invitado</span>
@@ -58,7 +58,9 @@
   </header>
 
   <div class="alertas" id="alertas" role="alert" aria-live="assertive" hidden>
-    <div class="alertas-icono" aria-hidden="true">⚠️</div>
+    <div class="alertas-icono" aria-hidden="true">
+      <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M12 3 2.5 19.5h19L12 3z"/><path d="M12 9v4"/><circle cx="12" cy="16" r="0.8" fill="currentColor" stroke="none"/></svg>
+    </div>
     <div class="alertas-cuerpo">
       <p class="alertas-titulo">Alertas meteorológicas activas</p>
       <ul class="alertas-lista" id="alertasLista"></ul>
@@ -67,8 +69,42 @@
   </div>
 
   <main id="dashboard" class="loading" aria-label="Mediciones de la estación">
+    <section class="hero" id="hero" aria-label="Resumen actual">
+      <div class="hero-principal">
+        <p class="hero-kicker">Condición actual</p>
+        <div class="hero-temp-row">
+          <span class="hero-temp" id="heroTemp">--</span>
+          <span class="hero-temp-unit">°C</span>
+        </div>
+        <p class="hero-sensacion" id="heroSensacion">Sensación térmica: --</p>
+        <p class="hero-resumen" id="heroResumen">Esperando datos de la estación...</p>
+      </div>
+      <div class="hero-metricas">
+        <div class="hero-metrica"><span class="hero-metrica-label">Humedad</span><strong id="heroHumedad">--</strong></div>
+        <div class="hero-metrica"><span class="hero-metrica-label">Presión</span><strong id="heroPresion">--</strong></div>
+        <div class="hero-metrica"><span class="hero-metrica-label">Viento</span><strong id="heroViento">--</strong></div>
+        <div class="hero-metrica"><span class="hero-metrica-label">Lluvia</span><strong id="heroLluvia">--</strong></div>
+      </div>
+      <div class="hero-estado">
+        <div class="hero-estado-item"><span class="hero-estado-label">Fuente</span><strong id="heroFuente">--</strong></div>
+        <div class="hero-estado-item"><span class="hero-estado-label">Actualización</span><strong id="heroActualizacion">--</strong></div>
+        <div class="hero-estado-item"><span class="hero-estado-label">Ubicación</span><strong>Rafaela, SF (90 m)</strong></div>
+      </div>
+    </section>
+
+    <nav class="tabs" id="tabs" aria-label="Secciones del dashboard">
+      <button type="button" class="tab activa" data-tab="resumen">Resumen</button>
+      <button type="button" class="tab" data-tab="atmosfera">Atmósfera</button>
+      <button type="button" class="tab" data-tab="viento">Viento y lluvia</button>
+      <button type="button" class="tab" data-tab="dia">Día / Astronomía</button>
+      <button type="button" class="tab" data-tab="sistema">Sistema</button>
+    </nav>
+
     <div class="toolbar">
-      <p class="pista-panel">Tocá una tarjeta para ver la evolución de esa variable.</p>
+      <p class="pista-panel" id="pistaPanel">Tocá una tarjeta para ver la evolución de esa variable.</p>
+      <div class="toolbar-acciones">
+        <button type="button" class="boton-panel" id="btnExportarCsv">Exportar CSV</button>
+      </div>
     </div>
 
     <section class="panel-admin" id="panelAdmin" aria-label="Administración del sistema" hidden>
@@ -84,20 +120,20 @@
       </div>
 
       <div class="metricas" id="metricasSistema" aria-live="polite">
-        <p class="nota">Esperando métricas del servidor…</p>
+        <p class="nota">Esperando métricas del servidor.</p>
       </div>
 
       <div class="panel-columnas">
         <div>
           <h3>Respaldos SQLite</h3>
           <ul class="lista-panel" id="listaRespaldos">
-            <li>Cargando…</li>
+            <li>Cargando.</li>
           </ul>
         </div>
         <div>
           <h3>Auditoría reciente</h3>
           <ul class="lista-panel" id="listaAuditoria">
-            <li>Cargando…</li>
+            <li>Cargando.</li>
           </ul>
         </div>
       </div>
@@ -120,7 +156,10 @@
       <div class="grafico" id="grafico"></div>
       <p class="nota" id="notaDetalle"></p>
 
-      <h3>Últimas 100 mediciones</h3>
+      <div class="detalle-tabla-cabecera">
+        <h3>Últimas 100 mediciones</h3>
+        <button type="button" class="boton-panel boton-panel-chico" id="btnExportarCsvDetalle">Exportar CSV</button>
+      </div>
       <div class="tabla-scroll">
         <table>
           <thead>
@@ -167,11 +206,6 @@
 
   <footer>
     Última medición: <span id="last-update">Sin datos</span>
-    <p class="credito-oculto" id="creditoOculto" aria-hidden="true">
-      <span class="credito-etiqueta">Sistema desarrollado por</span>
-      <strong>ACME Corporation</strong>
-      <span class="credito-nota">"Si funciona, no lo toques."</span>
-    </p>
   </footer>
 </body>
 </html>
