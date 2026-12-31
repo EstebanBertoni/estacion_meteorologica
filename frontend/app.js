@@ -528,6 +528,36 @@ function construirDashboard() {
     aplicarTab('resumen');
 }
 
+
+async function cargarHistorial() {
+    try {
+        const respuesta = await fetch(URL_HISTORIAL, { cache: "no-store" });
+        if (!respuesta.ok) throw new Error(`HTTP ${respuesta.status}`);
+
+        const filas = await respuesta.json();
+        if (!Array.isArray(filas) || filas.length === 0) {
+            throw new Error("el backend no devolvió mediciones");
+        }
+
+        ultimasFilas = filas;
+        TARJETAS.forEach(def => {
+            const el = elementos.get(def.clave);
+            if (el) actualizarRango(el, valoresSerie(def.clave));
+        });
+        if (ultimoDatos && Object.keys(ultimoDatos).length) {
+            // Recalcular derivados que dependen del historial (ej. ΔP 3h)
+            const enriquecido = enriquecerDatos(ultimoDatos);
+            const elDeltaP = elementos.get("delta_p_3h");
+            if (elDeltaP && esNumero(enriquecido.delta_p_3h)) {
+                actualizarValor(elDeltaP, enriquecido.delta_p_3h);
+                renderDeltaP(elDeltaP, enriquecido.delta_p_3h, enriquecido._tendencia_presion);
+            }
+        }
+        if (tarjetaSeleccionada) dibujarDetalle(tarjetaSeleccionada, true);
+    } catch (error) {
+        console.warn("[HISTORIAL] No se pudo cargar:", error.message);
+    }
+}
 function seleccionarTarjeta(def) {
     tarjetaSeleccionada = def;
     elementos.forEach((el, clave) => {
