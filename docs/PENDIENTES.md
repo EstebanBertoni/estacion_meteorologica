@@ -1,8 +1,8 @@
-# Pendientes — Estación Meteorológica IoT
+# Pendientes - Estación Meteorológica IoT
 
-Backlog vivo del proyecto. Actualizado el **2026-12-04** sobre `main`
-(`281fd09`). Los puntos 5–8 están cerrados y verificados; solo quedan mejoras
-opcionales.
+Backlog vivo del proyecto. Actualizado el **2026-12-31** sobre `main`
+(`c8091e4`). Los puntos 5-8 están cerrados y verificados; siguen pendientes
+despliegue/validación en servidor, mejoras UI/UX y backlog funcional.
 
 ## Resumen
 
@@ -12,7 +12,14 @@ opcionales.
 | 6 | Inicio de sesión y administración remota | Seguridad + UX | Verificado | Login, cookie, endpoints protegidos y panel funcionando en vivo |
 | 7 | Recursos del sistema en tiempo real | Observabilidad | Verificado | `/api/v1/admin/sistema`, `/ws/sistema`, panel y respaldo manual funcionando |
 | 8 | Temperatura del chip y gráfico histórico | Sensores + UI | Verificado | `t_chip` llega por MQTT, se guarda en SQLite y se muestra en dashboard |
-
+| 9 | Prioridad SIGA: ventana de antigüedad a 12 h | Backend | Aplicado localmente | Falta confirmar valor definitivo (6 h o 12 h) y commitear/mergear |
+| 10 | URL local en lugar de IP | UX/Red | Pendiente | Elegir nombre/alcance/resolución (`.local`, DNS router, hosts, proxy) |
+| 11 | Ingesta de datos abiertos (fuentes públicas) | Datos | Pendiente | Definir endpoints concretos (SMN/INTA/CONAE/IGN) y módulos |
+| 12 | Validación de confiabilidad de la estación | Calidad de datos | Pendiente | Depende de etapa 11; comparar local vs referencia |
+| 13 | Dataset ML-ready | ML/Datos | Pendiente | Depende de 11 y 12; esquema normalizado + exportación |
+| 14 | Mejoras UI/UX dashboard (plan aplicado) | Frontend | Mergeado, falta validar | Pull en Debian + Ctrl+F5; validar visual/funcional en navegador real |
+| 15 | Operación 24/7 en Debian | Operación | En curso | Tailscale, login remoto, alarma/secador, fallback, backup Windows 7 |
+| 16 | Imágenes y renders del proyecto | Documentación | Pendiente | Faltan fotos reales; IA falló por credencial; renders STL locales sin commitear |
 ---
 
 ## 5. Prueba real de compactación del buffer
@@ -144,27 +151,19 @@ Implementado:
 
 ## Otros pendientes menores
 
-- Borrar `feature/tarjetas-graficos-tema` cuando se confirme que está
-  mergeada.
-- Evaluar mover `tests/` de `.git/info/exclude` a `.gitignore`, si se
-  quiere que la regla viaje con el repositorio.
-- Considerar endpoint de login con protección CSRF adicional si alguna vez se
-  expone fuera de mismo origen/LAN (hoy el riesgo está acotado por CORS y
-  uso en red local).
-- Flashear el ESP32 con el firmware actual (`Test_MQTT_buffer`) para que
-  tome la red Wi-Fi configurada en `wifi_redes.h` (local, gitignoreado) y
-  las credenciales MQTT vigentes; verificar conexión por monitor serie.
-- Migrar el backend a una PC siempre encendida para no depender de esta
-  notebook: evaluar la PC vieja (Atom N2600, 2 GB RAM, 298 GB disco)
-  instalando Debian 13 amd64 mínimo (sin escritorio, con SSH) y ejecutar
-  el backend como servicio + Tailscale.
+- Borrar `feature/tarjetas-graficos-tema` cuando se confirme que esté mergeada.
+- Evaluar mover `tests/` de `.git/info/exclude` a `.gitignore`, si se quiere que la regla viaje con el repositorio.
+- Considerar endpoint de login con protección CSRF adicional si alguna vez se expone fuera de mismo origen/LAN (hoy el riesgo está acotado por CORS y uso en red local).
+- Flashear el ESP32 con el firmware actual (`Test_MQTT_buffer`) para que tome la red Wi-Fi configurada en `wifi_redes.h` (local, gitignoreado) y las credenciales MQTT vigentes; verificar conexión por monitor serie.
+- Migrar el backend a una PC siempre encendida para no depender de esta notebook: evaluar la PC vieja (Atom N2600, 2 GB RAM, 298 GB disco) instalando Debian 13 amd64 mínimo (sin escritorio, con SSH) y ejecutar el backend como servicio + Tailscale. *(Debian ya instalado; falta cerrar validaciones operativas, ver sección 15.)*
 - Definir respaldo de energía e Internet para operación 24/7:
   UPS monofásica 220 V (ej. 1500 VA / 900 W) en lugar ventilado para
   router/modem + backend + fuente del ESP32; evaluar autonomía real y
-  opción de baterías LiFePO4. Tiempo de conmutación típico: line-interactive 2–6 ms (suficiente para router/ESP32/PC). Probar corte de luz (conmutación UPS) y,
+  opción de baterías LiFePO4. Tiempo de conmutación típico: line-interactive 2-6 ms (suficiente para router/ESP32/PC). Probar corte de luz (conmutación UPS) y,
   si se agrega, respaldo de Internet (4G/failover). Instalación eléctrica
   exterior/techo a cargo de electricista matriculado.
-
+- Hacer `git pull` en Debian para traer `c8091e4` (fix UI/UX dashboard) y recargar con Ctrl+F5.
+- Confirmar que `backend/credentials.py` no se versiona y que la sesión admin usa `COOKIE_SECURE=False` solo en HTTP local/Tailscale sin HTTPS.
 ---
 
 ## 9. Prioridad SIGA: ventana de antigüedad a 12 h
@@ -263,3 +262,59 @@ Web:
 - Evitar leakage: solo features disponibles al momento de la predicción.
 - Base técnica: pandas + requests + SQLite; agregar xarray/rasterio recién para
   ráster satelital (CONAE/GOES) cuando haga falta.
+
+
+---
+
+## 14. Mejoras UI/UX del dashboard (aplicado en código, pendiente de validación)
+
+**Objetivo:** aplicar el plan UI/UX al dashboard (menos ruido, más claridad,
+visualizaciones útiles y evidencia defendible).
+
+**Estado:** implementado y mergeado en `main` (`de1635f` + fixes `c8051b0`, `c8091e4`),
+**pendiente de validación real** en navegador/servidor.
+
+Implementado en frontend:
+- Hero de resumen + tabs (Resumen/Atmósfera/Viento y lluvia/Día/Sistema).
+- Altitud movida al header (90 m s. n. m., fija) y quitada como tarjeta.
+- Badges de procedencia visibles (`LOCAL` / `MODELO` / `SIGA` / `FALLBACK`).
+- Brújula de viento, arco solar, fase lunar, medidores de zona (VPD/sensación térmica), barras RSSI.
+- Comparador ΔT DHT22/BMP180 y tendencia barométrica ΔP 3 h.
+- Exportación CSV (general y por variable seleccionada).
+- Tooltip/crosshair en gráfico; sin líneas planas falsas en variables sin histórico.
+- Huevos de pascua ocultados/quitados del frontend en esta etapa.
+
+**Falta / pendiente:**
+- Hacer `git pull` en Debian y recargar con **Ctrl+F5** para confirmar que cargue el fix (`c8091e4`).
+- Validar en navegador real: carga de datos por WS, botón **Ingresar**, hero/tabs, badges, brújula, arco solar, luna, medidores, ΔT/ΔP 3 h, export CSV, tooltip del gráfico.
+- Validar layout móvil/desktop y tema claro/oscuro con el nuevo header/hero.
+- Confirmar que ΔP 3 h aparece cuando hay histórico suficiente (depende de muestras en DB/historial).
+- Revisar/limpiar CSS de overrides UI/UX (está funcional pero desprolijo).
+- Mapear el PDF `Plan de Mejoras UI_UX - Estación Meteorológica IoT.pdf` número por número y marcar qué ítems del plan quedaron fuera.
+- Revisar textos/acentos mojibake heredados en `frontend/app.js`/`frontend/index.html` (no romper funcionalidad).
+
+---
+
+## 15. Operación 24/7 en Debian (pendientes de campo)
+
+**Estado:** servidor Debian 13 operativo; quedan validaciones de acceso y robustez.
+
+- Confirmar Tailscale en Debian (`tailscale status`, `sudo tailscale up`, `tailscale ip -4`), dejarlo al arranque y desactivar expiración de clave.
+- Confirmar acceso remoto por Tailscale tras `git pull` del fix frontend.
+- Diagnosticar por qué falla el login admin desde otra PC ("usuario o contraseña incorrecta"): verificar URL/IP usada, backend/`credentials.py` cargado, misma base, rate limit/bloqueo, cookie/`COOKIE_SECURE` (debe quedar en `False` para HTTP LAN/Tailscale sin HTTPS).
+- Reproducir y diagnosticar "al provocar la alarma con secador de pelo se queda colgado": revisar consola navegador (F12), `/health`, bitácora, CPU/RAM del servicio y comportamiento WS/sonido.
+- Revisar bitácora si reaparece fallback a Open-Meteo con estación activa (causa no confirmada).
+- Confirmar backup automático SQLite en Debian y probar restauración/lectura de backup.
+- Confirmar que la copia de seguridad de Windows 7 en `D:\Netbook Gobierno NOVATECH` terminó antes de reutilizar/retirar la PC vieja.
+
+---
+
+## 16. Imágenes y renders del proyecto
+
+**Estado:** pendiente.
+
+- La generación de imágenes IA falló por credencial inválida (`Invalid credential`).
+- Faltan imágenes/fotos de referencia reales del proyecto (hardware instalado, tablero, ubicación, etc.).
+- Existen previews PNG generados localmente desde STL en `hardware/mecanica/renders/` (sin commitear). Decidir si se versionan o se dejan fuera.
+- Cuando haya credencial/fotos, generar imágenes del proyecto y documentación visual.
+
