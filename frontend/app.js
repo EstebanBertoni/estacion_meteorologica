@@ -1,4 +1,4 @@
-// ============================================================
+﻿// ============================================================
 // ESTACIÓN METEOROLÓGICA IoT
 // Cliente WebSocket — generación nueva (HTML dinámico)
 //
@@ -501,7 +501,7 @@ function construirDashboard() {
                     <polyline class="spark-line" points="" fill="none" stroke-width="2"
                         stroke-linejoin="round" stroke-linecap="round"></polyline>
                 </svg>
-                <p class="rango"></p>
+                <p class="range rango"></p>
             `;
 
             card.addEventListener("click", () => seleccionarTarjeta(def));
@@ -513,7 +513,7 @@ function construirDashboard() {
                 unidad: card.querySelector(".unit"),
                 trend: card.querySelector(".trend"),
                 polyline: card.querySelector(".spark-line"),
-                rango: card.querySelector(".rango"),
+                rango: card.querySelector(".range, .rango"),
                 extra: card.querySelector(".card-extra"),
                 badge: card.querySelector(".procedencia-badge"),
             });
@@ -529,6 +529,417 @@ function construirDashboard() {
 }
 
 
+
+function actualizarValor(el, valor) {
+    const vEl = el.val || el.valor;
+    if (!vEl) return;
+    if (valor === null || valor === undefined || valor === "") {
+        vEl.textContent = "--";
+        return;
+    }
+    if (!esNumero(valor)) {
+        const texto = String(valor);
+        if (vEl.textContent !== texto) {
+            vEl.textContent = texto;
+            vEl.classList.remove("flash");
+            void vEl.offsetWidth;
+            vEl.classList.add("flash");
+            setTimeout(() => vEl.classList.remove("flash"), duracion(800));
+        }
+        return;
+    }
+    const texto = Number(valor).toFixed(el.def.decimales);
+    if (vEl.textContent !== texto) {
+        vEl.textContent = texto;
+        vEl.classList.remove("flash");
+        void vEl.offsetWidth;
+        vEl.classList.add("flash");
+        setTimeout(() => vEl.classList.remove("flash"), duracion(800));
+    }
+}
+
+function actualizarTendencia(el, valor) {
+    if (!esNumero(valor)) { el.trend.textContent = ""; return; }
+    const actual = Number(valor);
+    if (el.anterior === null || el.anterior === undefined || Number.isNaN(el.anterior)) {
+        el.trend.textContent = "";
+        el.trend.className = "trend";
+    } else if (actual > el.anterior) {
+        el.trend.textContent = "▲";
+        el.trend.className = "trend up";
+    } else if (actual < el.anterior) {
+        el.trend.textContent = "▼";
+        el.trend.className = "trend down";
+    } else {
+        el.trend.textContent = "–";
+        el.trend.className = "trend";
+    }
+    el.anterior = actual;
+}
+
+function actualizarSparkline(el, valor) {
+    if (!esNumero(valor)) return;
+    const historial = historiales.get(el.def.clave);
+    if (!historial) return;
+    historial.push(Number(valor));
+    if (historial.length > HISTORIA_MAX) historial.shift();
+    if (historial.length < 2) return;
+    const min = Math.min(...historial);
+    const max = Math.max(...historial);
+    const rango = (max - min) || 1;
+    const puntos = historial.map((v, i) => {
+        const x = (i / (historial.length - 1)) * 100;
+        const y = 28 - ((v - min) / rango) * 26;
+        return `${x.toFixed(1)},${y.toFixed(1)}`;
+    }).join(" ");
+    el.polyline.setAttribute("points", puntos);
+}
+
+function actualizarRango(el, serie) {
+    const def = el.def;
+    if (!el.rango) return;
+    el.rango.className = "range";
+    if (!serie.length) {
+        el.rango.textContent = "";
+        return;
+    }
+    const min = Math.min(...serie);
+    const max = Math.max(...serie);
+    let texto = `min ${formatear(min, def.decimales)} - max ${formatear(max, def.decimales)}`;
+    if (def.clave === "rssi") {
+        const valor = valorActual(def, serie);
+        if (esNumero(valor)) {
+            if (valor >= -60) { el.rango.classList.add("q-excelente"); texto += " · Excelente"; }
+            else if (valor >= -70) { el.rango.classList.add("q-buena"); texto += " · Buena"; }
+            else if (valor >= -80) { el.rango.classList.add("q-regular"); texto += " · Regular"; }
+            else { el.rango.classList.add("q-debil"); texto += " · Debil"; }
+        }
+    }
+    el.rango.textContent = texto;
+}
+
+
+function calcularDeltaT(datos) {
+    const tDht = num(datos.t_dht);
+    const tBmp = num(datos.t_bmp);
+    if (tDht === null || tBmp === null) return null;
+    return Math.abs(tDht - tBmp);
+}
+
+function calcularDeltaP3h(filas) {
+    if (!Array.isArray(filas) || filas.length < 2) return null;
+    const actual = num(filas[0]?.presion);
+    if (actual === null) return null;
+    const objetivoMs = 3 * 60 * 60 * 1000;
+    const t0 = new Date(filas[0].fecha_hora).getTime();
+    if (Number.isNaN(t0)) return null;
+    let candidata = null;
+    for (const fila of filas) {
+        const t = new Date(fila.fecha_hora).getTime();
+        const p = num(fila.presion);
+        if (Number.isNaN(t) || p === null) continue;
+        const diff = t0 - t;
+        if (diff >= objetivoMs - 15 * 60 * 1000 && diff <= objetivoMs + 20 * 60 * 1000) {
+            candidata = { diff, p };
+            break;
+        }
+        if (diff <= objetivoMs + 20 * 60 * 1000) candidata = { diff, p };
+    }
+    if (!candidata || candidata.diff < 2 * 60 * 60 * 1000) return null;
+    return actual - candidata.p;
+}
+
+function tendenciaBarometrica(delta) {
+    if (!esNumero(delta)) return "Sin datos";
+    if (delta <= -1.5) return "Bajando";
+    if (delta >= 1.5) return "Subiendo";
+    return "Estable";
+}
+
+function enriquecerDatos(datos) {
+    const salida = { ...datos };
+    const deltaT = calcularDeltaT(salida);
+    if (deltaT !== null) salida.delta_t_sensores = deltaT;
+    const deltaP = calcularDeltaP3h(ultimasFilas);
+    if (deltaP !== null) salida.delta_p_3h = deltaP;
+    salida._tendencia_presion = tendenciaBarometrica(deltaP);
+    return salida;
+}
+
+function renderRssiBars(cardEl, valor) {
+    const host = cardEl.extra;
+    if (!host) return;
+    const nivel = !esNumero(valor) ? 0 : (valor >= -55 ? 4 : valor >= -65 ? 3 : valor >= -75 ? 2 : valor >= -85 ? 1 : 0);
+    const labels = ['Sin señal','Mala','Regular','Buena','Excelente'];
+    const bars = [1,2,3,4].map(i => `<span class="rssi-bar${i<=nivel?' activa':''}" style="height:${8+i*5}px"></span>`).join('');
+    const txt = labels[nivel] + (esNumero(valor) ? ` (${Math.round(valor)} dBm)` : '');
+    host.innerHTML = `<div class="rssi-bars">${bars}</div><span class="rssi-bars-label">${txt}</span>`;
+}
+
+function direccionCardinal(grados) {
+    const dirs = ['N','NNE','NE','ENE','E','ESE','SE','SSE','S','SSO','SO','OSO','O','ONO','NO','NNO'];
+    if (!esNumero(grados)) return '--';
+    const i = Math.round(((grados % 360) / 22.5)) % 16;
+    return dirs[i];
+}
+
+function renderBrujulaViento(cardEl, valor) {
+    const host = cardEl.extra;
+    if (!host) return;
+    const grados = esNumero(valor) ? ((Number(valor) % 360) + 360) % 360 : null;
+    const card = direccionCardinal(grados);
+    const rot = grados ?? 0;
+    host.innerHTML = `
+      <div class="brujula">
+        <svg viewBox="0 0 100 100" class="brujula-svg" aria-label="Dirección del viento">
+          <circle cx="50" cy="50" r="44" fill="none" stroke="var(--line)" stroke-width="2"/>
+          <circle cx="50" cy="50" r="34" fill="none" stroke="var(--line)" stroke-width="1" stroke-dasharray="2 3"/>
+          <text x="50" y="14" text-anchor="middle" font-size="9" fill="var(--sub)" font-weight="700">N</text>
+          <text x="50" y="93" text-anchor="middle" font-size="9" fill="var(--sub)">S</text>
+          <text x="90" y="53" text-anchor="middle" font-size="9" fill="var(--sub)">E</text>
+          <text x="10" y="53" text-anchor="middle" font-size="9" fill="var(--sub)">O</text>
+          <g transform="rotate(${rot} 50 50)" opacity="${grados===null?0.35:1}">
+            <polygon points="50,16 56,50 50,44 44,50" fill="var(--brand-3)"/>
+            <polygon points="50,84 56,50 50,56 44,50" fill="color-mix(in srgb, var(--brand-3) 25%, transparent)" stroke="var(--brand-3)" stroke-width="1"/>
+            <circle cx="50" cy="50" r="4" fill="var(--card)" stroke="var(--brand-3)" stroke-width="1.5"/>
+          </g>
+        </svg>
+        <div class="brujula-texto"><strong>${grados===null?'--':Math.round(grados)+'°'}</strong><span>${card}</span></div>
+      </div>`;
+}
+
+function faseLunarInfo(nombre) {
+    const n = (nombre || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g,'');
+    if (n.includes('nueva')) return { iluminacion: 0, derecha: true, nombre: 'Luna nueva' };
+    if (n.includes('creciente') && n.includes('cuarto')) return { iluminacion: 0.5, derecha: true, nombre: 'Cuarto creciente' };
+    if (n.includes('creciente')) return { iluminacion: 0.25, derecha: true, nombre: 'Creciente' };
+    if (n.includes('llena')) return { iluminacion: 1, derecha: true, nombre: 'Luna llena' };
+    if (n.includes('menguante') && n.includes('cuarto')) return { iluminacion: 0.5, derecha: false, nombre: 'Cuarto menguante' };
+    if (n.includes('menguante')) return { iluminacion: 0.75, derecha: false, nombre: 'Menguante' };
+    return { iluminacion: 0.5, derecha: true, nombre: nombre || '--' };
+}
+
+function renderLuna(cardEl, nombre) {
+    const host = cardEl.extra;
+    if (!host) return;
+    const info = faseLunarInfo(nombre);
+    const r = 28, cx = 40, cy = 40;
+    const k = info.iluminacion;
+    let litPath = '';
+    if (k <= 0.01) {
+        litPath = '';
+    } else if (k >= 0.99) {
+        litPath = `<circle cx="${cx}" cy="${cy}" r="${r}" fill="url(#moonG)"/>`;
+    } else {
+        const right = info.derecha;
+        const inner = r * (1 - 2*k);
+        const sweepOuter = right ? 1 : 0;
+        const sweepInner = (k < 0.5 ? (right ? 0 : 1) : (right ? 1 : 0));
+        litPath = `<path d="M ${cx} ${cy-r} A ${r} ${r} 0 0 ${sweepOuter} ${cx} ${cy+r} A ${Math.abs(inner)} ${r} 0 0 ${sweepInner} ${cx} ${cy-r}" fill="url(#moonG)"/>`;
+    }
+    host.innerHTML = `
+      <div class="luna-viz">
+        <svg viewBox="0 0 80 80" class="luna-svg" aria-label="Fase lunar">
+          <defs><radialGradient id="moonG" cx="35%" cy="35%"><stop offset="0%" stop-color="#fff8c9"/><stop offset="100%" stop-color="#d8c96a"/></radialGradient></defs>
+          <circle cx="${cx}" cy="${cy}" r="${r}" fill="#2a3447"/>
+          ${litPath}
+          <circle cx="${cx}" cy="${cy}" r="${r}" fill="none" stroke="var(--line)" stroke-width="1.5"/>
+        </svg>
+        <span class="luna-texto">${info.nombre}</span>
+      </div>`;
+}
+
+function parseHoraMin(valor) {
+    if (!valor || typeof valor !== 'string') return null;
+    const m = valor.match(/(\d{1,2}):(\d{2})/);
+    if (!m) return null;
+    return { h: Number(m[1]), m: Number(m[2]) };
+}
+
+function renderArcoSolar(cardEl, datos) {
+    const host = cardEl.extra;
+    if (!host) return;
+    const salida = parseHoraMin(datos.dia);
+    const puesta = parseHoraMin(datos.noche);
+    const ahora = new Date();
+    const local = new Date(ahora.toLocaleString('en-US', { timeZone: ZONA_HORARIA }));
+    const ahoraMin = local.getHours()*60 + local.getMinutes();
+    const salidaMin = salida ? salida.h*60+salida.m : 360;
+    const puestaMin = puesta ? puesta.h*60+puesta.m : 1200;
+    const total = Math.max(1, puestaMin - salidaMin);
+    const prog = Math.min(1, Math.max(0, (ahoraMin - salidaMin) / total));
+    const ang = Math.PI * (1 - prog);
+    const cx=100, cy=95, r=78;
+    const sx = cx - r, sy = cy;
+    const ex = cx + r, ey = cy;
+    const px = cx + r * Math.cos(ang);
+    const py = cy - r * Math.sin(ang);
+    const noche = ahoraMin < salidaMin || ahoraMin > puestaMin;
+    host.innerHTML = `
+      <div class="arco-solar">
+        <svg viewBox="0 0 200 115" class="arco-svg" aria-label="Trayectoria solar">
+          <path d="M ${sx} ${sy} A ${r} ${r} 0 0 1 ${ex} ${ey}" fill="none" stroke="var(--line)" stroke-width="2" stroke-dasharray="4 3"/>
+          <path d="M ${sx} ${sy} A ${r} ${r} 0 0 1 ${px} ${py}" fill="none" stroke="#f59e0b" stroke-width="3" stroke-linecap="round"/>
+          <line x1="15" y1="${cy}" x2="185" y2="${cy}" stroke="var(--line)" stroke-width="1"/>
+          <circle cx="${px}" cy="${py}" r="7" fill="${noche?'#94a3b8':'#fbbf24'}" stroke="#fff" stroke-width="2"/>
+          <text x="${sx}" y="110" text-anchor="middle" font-size="10" fill="var(--sub)">${datos.dia || '--'}</text>
+          <text x="${ex}" y="110" text-anchor="middle" font-size="10" fill="var(--sub)">${datos.noche || '--'}</text>
+          <text x="100" y="110" text-anchor="middle" font-size="10" fill="var(--sub)">Mediodía ${datos['med-solar'] || datos.mediodia_solar || datos.m_solar || '--'}</text>
+        </svg>
+      </div>`;
+}
+
+function renderMedidorZona(cardEl, valor, cfg) {
+    const host = cardEl.extra;
+    if (!host) return;
+    const v = esNumero(valor) ? Number(valor) : null;
+    const pct = v===null ? 0 : Math.max(0, Math.min(100, ((v-cfg.min)/(cfg.max-cfg.min))*100));
+    const grad = cfg.zonas.map((z,i)=>{
+        const prev = i===0?cfg.min:cfg.zonas[i-1].h;
+        const p1 = ((prev-cfg.min)/(cfg.max-cfg.min))*100;
+        const p2 = ((z.h-cfg.min)/(cfg.max-cfg.min))*100;
+        return `${z.c} ${p1}%, ${z.c} ${p2}%`;
+    }).join(',');
+    const etiqueta = cfg.etiqueta(v);
+    host.innerHTML = `
+      <div class="medidor-zona">
+        <div class="medidor-barra" style="background: linear-gradient(90deg, ${grad});">
+          <span class="medidor-marca" style="left:${pct}%"></span>
+        </div>
+        <div class="medidor-leyenda"><span>${etiqueta}</span><span>${v===null?'--':formatear(v,2)}</span></div>
+      </div>`;
+}
+
+function renderDeltaP(cardEl, valor, tendencia) {
+    const host = cardEl.extra;
+    if (!host) return;
+    const v = esNumero(valor) ? Number(valor) : null;
+    const signo = v!==null && v>0 ? '+' : '';
+    const clase = v===null ? '' : (v <= -1.5 ? 'bajando' : v >= 1.5 ? 'subiendo' : 'estable');
+    host.innerHTML = `<div class="delta-pill ${clase}"><span class="delta-pill-valor">${v===null?'--':signo+formatear(v,1)+' hPa / 3 h'}</span><span class="delta-pill-texto">${tendencia || 'Sin datos'}</span></div>`;
+}
+
+function renderDeltaT(cardEl, valor) {
+    const host = cardEl.extra;
+    if (!host) return;
+    const v = esNumero(valor) ? Number(valor) : null;
+    let estado = 'Sin datos', clase='';
+    if (v!==null) {
+        if (v <= 1.0) { estado = 'Coincidencia buena'; clase='ok'; }
+        else if (v <= 2.5) { estado = 'Diferencia aceptable'; clase='warn'; }
+        else { estado = 'Revisar sensores'; clase='bad'; }
+    }
+    host.innerHTML = `<div class="delta-pill ${clase}"><span class="delta-pill-valor">${v===null?'--':'Δ '+formatear(v,2)+' °C'}</span><span class="delta-pill-texto">${estado}</span></div>`;
+}
+
+function actualizarHero(datos) {
+    const set = (id, valor) => { const el = document.getElementById(id); if (el) el.textContent = valor; };
+    const t = num(datos.t_dht);
+    const st = num(datos.sensacion_termica);
+    const h = num(datos.humedad);
+    const p = num(datos.presion);
+    const v = num(datos.vel_viento);
+    const r = num(datos.lluvia_mm_h);
+    set("heroTemp", t === null ? "--" : formatear(t, 1));
+    set("heroSensacion", st === null ? "Sensación térmica: --" : `Sensación térmica: ${formatear(st, 1)} °C`);
+    set("heroHumedad", h === null ? "--" : `${formatear(h, 1)} %`);
+    set("heroPresion", p === null ? "--" : `${formatear(p, 1)} hPa`);
+    set("heroViento", v === null ? "--" : `${formatear(v, 1)} km/h`);
+    set("heroLluvia", r === null ? "--" : `${formatear(r, 2)} mm/h`);
+    const fuente = datos.fuente_sensores || "sin datos";
+    const mapaFuente = {
+        "estacion": "Sensor local",
+        "SIGA-INTA (fallback)": "SIGA-INTA (fallback)",
+        "open-meteo (fallback)": "Open-Meteo (fallback)",
+    };
+    set("heroFuente", mapaFuente[fuente] || fuente);
+    const ts = datos.timestamp ? formatearFecha(datos.timestamp) : "--";
+    set("heroActualizacion", ts);
+    const resumenEl = document.getElementById("heroResumen");
+    if (resumenEl) {
+        const partes = [];
+        if (t !== null) partes.push(`Temperatura ${formatear(t,1)} °C`);
+        if (h !== null) partes.push(`humedad ${formatear(h,0)}%`);
+        if (p !== null) {
+            const dp = num(datos.delta_p_3h);
+            const tend = datos._tendencia_presion || tendenciaBarometrica(dp);
+            partes.push(`presión ${formatear(p,1)} hPa (${tend.toLowerCase()})`);
+        }
+        if (v !== null) partes.push(`viento ${formatear(v,0)} km/h`);
+        resumenEl.textContent = partes.length ? partes.join(" · ") + "." : "Esperando datos de la estación...";
+    }
+}
+
+function actualizarBadgesProcedencia(datos) {
+    const fuenteSensores = datos.fuente_sensores || "estacion";
+    document.querySelectorAll('.procedencia-badge').forEach(el => {
+        const grupo = el.dataset.grupo;
+        let etiqueta = "LOCAL";
+        let clase = "local";
+        if (grupo === "Viento" || grupo === "Lluvia") {
+            etiqueta = "MODELO";
+            clase = "modelo";
+        } else if (fuenteSensores === "open-meteo (fallback)") {
+            etiqueta = "FALLBACK";
+            clase = "fallback";
+        } else if (fuenteSensores === "SIGA-INTA (fallback)") {
+            etiqueta = "SIGA";
+            clase = "fallback";
+        }
+        el.textContent = etiqueta;
+        el.className = `procedencia-badge ${clase}`;
+    });
+}
+function actualizarDashboard(datos) {
+    datos = enriquecerDatos(datos);
+    const ahora = Date.now();
+    ultimoDatoMs = ahora;
+    ultimoDatos = { ...ultimoDatos, ...datos };
+
+    TARJETAS.forEach(def => {
+        const el = elementos.get(def.clave);
+        if (!el) return;
+        const valor = datos[def.clave];
+        actualizarValor(el, valor);
+
+        if (esNumero(valor)) {
+            actualizarTendencia(el, valor);
+            actualizarSparkline(el, valor);
+            actualizarRango(el, valoresSerie(def.clave));
+        } else {
+            if (el.trend) { el.trend.textContent = ""; el.trend.className = "trend"; }
+            if (el.polyline) el.polyline.setAttribute("points", "");
+            if (el.rango) el.rango.textContent = "";
+        }
+
+        if (def.clave === "rssi") renderRssiBars(el, valor);
+        if (def.clave === "viento_direccion") renderBrujulaViento(el, valor);
+        if (def.clave === "lunar") renderLuna(el, datos.lunar);
+        if (def.clave === "h_solar") renderArcoSolar(el, datos);
+        if (def.clave === "vpd") renderMedidorZona(el, valor, {min:0, max:3, zonas:[{h:0.4,c:'var(--bad)'},{h:0.8,c:'var(--ok)'},{h:1.2,c:'var(--ok)'},{h:1.6,c:'var(--warn)'},{h:3,c:'var(--bad)'}], etiqueta: v => v==null?'--':(v<0.4?'Bajo':v<=1.2?'Optimo':v<=1.6?'Alto':'Muy alto')});
+        if (def.clave === "sensacion_termica") renderMedidorZona(el, valor, {min:20, max:50, zonas:[{h:27,c:'var(--ok)'},{h:32,c:'#f59e0b'},{h:41,c:'#f97316'},{h:54,c:'var(--bad)'}], etiqueta: v => v==null?'--':(v<27?'Confort':v<32?'Precaucion':v<41?'Alerta':'Peligro')});
+        if (def.clave === "delta_p_3h") renderDeltaP(el, valor, datos._tendencia_presion);
+        if (def.clave === "delta_t_sensores") renderDeltaT(el, valor);
+    });
+
+    if (dashboard) dashboard.classList.remove("loading");
+
+    const lastUpdate = document.getElementById("last-update");
+    if (lastUpdate && datos.timestamp) {
+        const origenes = {
+            "open-meteo (fallback)": " · fallback Open-Meteo",
+            "SIGA-INTA (fallback)": " · fallback SIGA-INTA",
+        };
+        const origen = origenes[datos.fuente_sensores] || "";
+        lastUpdate.textContent = formatearFecha(datos.timestamp) + origen;
+    }
+
+    actualizarHero(datos);
+    actualizarBadgesProcedencia(datos);
+
+    if (tarjetaSeleccionada) dibujarDetalle(tarjetaSeleccionada, true);
+    if ("alertas" in datos) actualizarAlertas(datos.alertas);
+}
 async function cargarHistorial() {
     try {
         const respuesta = await fetch(URL_HISTORIAL, { cache: "no-store" });
@@ -794,6 +1205,79 @@ function dibujarTabla(def) {
 // OFFLINE / ERROR (sin conexión)
 // ------------------------------------------------------------
 
+
+function actualizarAlertas(alertas) {
+    if (!alertasDiv || !alertasLista) return;
+    const lista = Array.isArray(alertas)
+        ? alertas.filter(mensaje => typeof mensaje === "string" && mensaje.trim())
+        : [];
+    if (!lista.length) {
+        alertasDiv.hidden = true;
+        alertasLista.replaceChildren();
+        firmaAlertas = "";
+        return;
+    }
+    const firma = lista.join(" | ");
+    if (firma === firmaAlertas) return;
+    alertasLista.replaceChildren(...lista.map(mensaje => {
+        const item = document.createElement("li");
+        item.textContent = mensaje;
+        return item;
+    }));
+    firmaAlertas = firma;
+    alertasDiv.hidden = false;
+    alertasDiv.classList.remove("entrando");
+    void alertasDiv.offsetWidth;
+    alertasDiv.classList.add("entrando");
+    reproducirAlarma();
+}
+
+let audioAlarma = null;
+let sonidoActivado = false;
+let ultimaAlarmaSonidoMs = 0;
+
+function reproducirAlarma() {
+    if (!sonidoActivado) return;
+    const ahora = Date.now();
+    if (ahora - ultimaAlarmaSonidoMs < ALARMA_COOLDOWN_MS) return;
+    ultimaAlarmaSonidoMs = ahora;
+    try {
+        if (!audioAlarma) {
+            audioAlarma = new Audio(ALARMA_AUDIO_RUTA);
+            audioAlarma.preload = "auto";
+        }
+        audioAlarma.currentTime = 0;
+        const promesa = audioAlarma.play();
+        if (promesa && typeof promesa.catch === "function") {
+            promesa.catch(() => {});
+        }
+    } catch (_) {}
+}
+
+function inicializarSonido() {
+    const btn = document.getElementById('btnSonido');
+    if (!btn) return;
+    const actualizar = () => {
+        btn.textContent = sonidoActivado ? 'Sonido: on' : 'Sonido: off';
+        btn.setAttribute('aria-pressed', String(sonidoActivado));
+        btn.classList.toggle('activo', sonidoActivado);
+    };
+    btn.addEventListener('click', async () => {
+        sonidoActivado = !sonidoActivado;
+        actualizar();
+        if (sonidoActivado) {
+            try {
+                if (!audioAlarma) { audioAlarma = new Audio(ALARMA_AUDIO_RUTA); audioAlarma.preload = 'auto'; }
+                audioAlarma.volume = 0;
+                await audioAlarma.play();
+                audioAlarma.pause();
+                audioAlarma.currentTime = 0;
+                audioAlarma.volume = 1;
+            } catch (_) {}
+        }
+    });
+    actualizar();
+}
 function establecerEstado(estado) {
     const texto = document.getElementById("status-text");
     const dot = document.getElementById("dot");
@@ -1528,7 +2012,9 @@ document.addEventListener("DOMContentLoaded", () => {
     conectarWebSocket();
     cargarHistorial();
     inicializarAdministracion();
+    inicializarSonido();
     inicializarExportacion();
     setInterval(revisarEstado, CHECK_ESTADO_MS);
     setInterval(cargarHistorial, CARGAR_HISTORIAL_MS);
 });
+
