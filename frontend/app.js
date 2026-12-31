@@ -1559,7 +1559,12 @@ async function iniciarSesion(evento) {
         cerrarModalLogin();
         aplicarSesion(cuerpo);
     } catch (error) {
-        mostrarErrorLogin(error.message || "No se pudo iniciar sesión.");
+        const msg = (error && error.message) ? error.message : "No se pudo iniciar sesión.";
+        if (msg === 'Failed to fetch' || msg.includes('NetworkError') || msg.includes('Load failed')) {
+            mostrarErrorLogin('No se pudo conectar con el backend. Verificá la URL/IP y que el servicio esté activo.');
+        } else {
+            mostrarErrorLogin(msg);
+        }
     } finally {
         if (btnEntrar) {
             btnEntrar.disabled = false;
@@ -1941,7 +1946,39 @@ function inicializarAdministracion() {
 }
 
 // ------------------------------------------------------------
+async function cargarSalud() {
+    try {
+        const resp = await fetch('/health', { cache: 'no-store' });
+        if (!resp.ok) return;
+        const d = await resp.json();
+        const el = document.getElementById('heroEstadoEstacion');
+        if (el) {
+            const estado = d.estado_estacion || 'desconocido';
+            if (estado === 'en_linea') el.textContent = 'En línea';
+            else if (estado === 'recuperacion') {
+                const min = Number.isFinite(d.recuperacion_restante_s) ? Math.ceil(d.recuperacion_restante_s / 60) : null;
+                el.textContent = min !== null ? `En recuperación (${min} min)` : 'En recuperación';
+            } else if (estado === 'sin_datos') el.textContent = 'Sin datos';
+            else el.textContent = estado;
+        }
+        const heroFuente = document.getElementById('heroFuente');
+        if (heroFuente && (heroFuente.textContent === '--' || !heroFuente.textContent)) {
+            const mapa = { 'estacion': 'Sensor local', 'SIGA-INTA (fallback)': 'SIGA-INTA (fallback)', 'open-meteo (fallback)': 'Open-Meteo (fallback)' };
+            heroFuente.textContent = mapa[d.fuente_sensores] || d.fuente_sensores || '--';
+        }
+        const resumenEl = document.getElementById('heroResumen');
+        if (resumenEl && d.usando_fallback && resumenEl.textContent === 'Esperando datos de la estación...') {
+            const fuente = d.fuente_sensores || 'fallback';
+            resumenEl.textContent = `Usando fallback (${fuente}). Esperando datos de la estación local...`;
+        }
+    } catch (_) {
+        // silencioso
+    }
+}
+
+// ------------------------------------------------------------
 // INICIO
+// ------------------------------------------------------------
 function descargarCsv(nombre, filas, columnas) {
     const escape = (v) => {
         const t = v === null || v === undefined ? '' : String(v);
@@ -2016,5 +2053,6 @@ document.addEventListener("DOMContentLoaded", () => {
     inicializarExportacion();
     setInterval(revisarEstado, CHECK_ESTADO_MS);
     setInterval(cargarHistorial, CARGAR_HISTORIAL_MS);
+    setInterval(cargarSalud, 30000);
 });
 
