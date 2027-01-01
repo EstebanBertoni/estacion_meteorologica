@@ -20,6 +20,7 @@ despliegue/validación en servidor, mejoras UI/UX y backlog funcional.
 | 14 | Mejoras UI/UX dashboard (plan aplicado) | Frontend | Mergeado, falta validar | Pull en Debian + Ctrl+F5; validar visual/funcional en navegador real |
 | 15 | Operación 24/7 en Debian | Operación | En curso | Tailscale, login remoto, alarma/secador, fallback, backup Windows 7 |
 | 16 | Imágenes y renders del proyecto | Documentación | Pendiente | Faltan fotos reales; IA falló por credencial; renders STL locales sin commitear |
+| 17 | Solucionar ingreso al panel de administración | Seguridad + Operación | Pendiente de confirmar en Debian | Causa encontrada: hash PBKDF2 generado en base64 en vez de hex (`auth.py` espera hex); corregido en local, falta aplicar en Debian y probar login |
 ---
 
 ## 5. Prueba real de compactación del buffer
@@ -303,7 +304,7 @@ Implementado en frontend:
 
 - Confirmar Tailscale en Debian (`tailscale status`, `sudo tailscale up`, `tailscale ip -4`), dejarlo al arranque y desactivar expiración de clave.
 - Confirmar acceso remoto por Tailscale tras `git pull` del fix frontend.
-- Diagnosticar por qué falla el login admin desde otra PC ("usuario o contraseña incorrecta"): verificar URL/IP usada, backend/`credentials.py` cargado, misma base, rate limit/bloqueo, cookie/`COOKIE_SECURE` (debe quedar en `False` para HTTP LAN/Tailscale sin HTTPS).
+- Diagnosticar por qué falla el login admin desde otra PC ("usuario o contraseña incorrecta"): ver verificación específica en sección 17 (hash base64 vs hex, `credentials.py` de Debian, bloqueo, cookie).
 - Reproducir y diagnosticar "al provocar la alarma con secador de pelo se queda colgado": revisar consola navegador (F12), `/health`, bitácora, CPU/RAM del servicio y comportamiento WS/sonido.
 - Revisar bitácora si reaparece fallback a Open-Meteo con estación activa (causa no confirmada).
 - Confirmar backup automático SQLite en Debian y probar restauración/lectura de backup.
@@ -320,3 +321,38 @@ Implementado en frontend:
 - Existen previews PNG generados localmente desde STL en `hardware/mecanica/renders/` (sin commitear). Decidir si se versionan o se dejan fuera.
 - Cuando haya credencial/fotos, generar imágenes del proyecto y documentación visual.
 
+---
+
+## 17. Solucionar ingreso al panel de administración
+
+**Objetivo:** poder entrar al panel de administración (`admin`) desde el
+dashboard servido por Debian por Tailscale/LAN y consultar auditoría y
+respaldos.
+
+**Estado:** causa principal identificada y corregida en local; **falta
+confirmar en Debian**.
+
+**Causa raíz verificada:**
+- Se generó `ADMIN_PASSWORD_HASH` con sal/digesto en **base64**, pero
+  `backend/funciones/auth.py` (`hash_password` / `verificar_password`)
+  espera **hex**: `pbkdf2_sha256$600000$<sal_hex>$<hash_hex>`.
+- Resultado: el backend devolvía `401 Usuario o contraseña incorrectos`
+  incluso con la contraseña correcta.
+- Corregido en local `backend/credentials.py` usando `hash_password()` y
+  verificado con `credenciales_validas("admin", ...)` → `True`.
+
+**Pendiente para cerrar:**
+- Actualizar `ADMIN_PASSWORD_HASH` en
+  `/home/esteban/estacion_meteorologica/backend/credentials.py` de Debian
+  con el hash hex vigente y reiniciar `estacion-meteo.service`.
+- Si no existe `credentials.py` en Debian (solo `credentials.py.example`),
+  crearlo con MQTT + admin (no lo crea `git pull` porque está en
+  `.gitignore`).
+- Probar login con `admin` / contraseña vigente desde otra PC por
+  Tailscale (`http://100.102.139.96:8000`), verificar `/health` y revisar
+  `backend/logs/auditoria.log` (`login_ok`).
+- Confirmar `COOKIE_SECURE=False` en HTTP LAN/Tailscale sin HTTPS; si hay
+  bloqueo por intentos fallidos (`429`), esperar el `Retry-After`.
+- Opcional: agregar vista de solo lectura de `bitacora_estacion.txt` en el
+  panel admin (hoy solo se accede por SSH/archivo; `auditoria.log` ya se
+  ve en pestaña Sistema → "Auditoría reciente").
