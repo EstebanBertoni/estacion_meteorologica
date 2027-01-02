@@ -1,7 +1,7 @@
 # Pendientes - Estación Meteorológica IoT
 
-Backlog vivo del proyecto. Actualizado el **2026-12-31** sobre `main`
-(`c8091e4`). Los puntos 5-8 están cerrados y verificados; siguen pendientes
+Backlog vivo del proyecto. Actualizado el **2027-01-02** sobre `main`
+(`1bab982`). Los puntos 5-8 y 17 están cerrados/verificados; siguen pendientes
 despliegue/validación en servidor, mejoras UI/UX y backlog funcional.
 
 ## Resumen
@@ -18,9 +18,9 @@ despliegue/validación en servidor, mejoras UI/UX y backlog funcional.
 | 12 | Validación de confiabilidad de la estación | Calidad de datos | Pendiente | Depende de etapa 11; comparar local vs referencia |
 | 13 | Dataset ML-ready | ML/Datos | Pendiente | Depende de 11 y 12; esquema normalizado + exportación |
 | 14 | Mejoras UI/UX dashboard (plan aplicado) | Frontend | Mergeado, falta validar | Pull en Debian + Ctrl+F5; validar visual/funcional en navegador real |
-| 15 | Operación 24/7 en Debian | Operación | En curso | Tailscale, login remoto, alarma/secador, fallback, backup Windows 7 |
+| 15 | Operación 24/7 en Debian | Operación | En curso | Tailscale, alarma/secador, fallback, backup Windows 7, validar descarga panel |
 | 16 | Imágenes y renders del proyecto | Documentación | Pendiente | Faltan fotos reales; IA falló por credencial; renders STL locales sin commitear |
-| 17 | Solucionar ingreso al panel de administración | Seguridad + Operación | Pendiente de confirmar en Debian | Causa encontrada: hash PBKDF2 generado en base64 en vez de hex (`auth.py` espera hex); corregido en local, falta aplicar en Debian y probar login |
+| 17 | Solucionar ingreso al panel de administración | Seguridad + Operación | Verificado | Hash PBKDF2 corregido (base64→hex), `credentials.py` actualizado en Debian por USB; login admin OK. Descarga de DB/logs desde panel implementada (`1bab982`), falta validar en Debian tras `git pull`. |
 ---
 
 ## 5. Prueba real de compactación del buffer
@@ -163,7 +163,7 @@ Implementado:
   opción de baterías LiFePO4. Tiempo de conmutación típico: line-interactive 2-6 ms (suficiente para router/ESP32/PC). Probar corte de luz (conmutación UPS) y,
   si se agrega, respaldo de Internet (4G/failover). Instalación eléctrica
   exterior/techo a cargo de electricista matriculado.
-- Hacer `git pull` en Debian para traer `c8091e4` (fix UI/UX dashboard) y recargar con Ctrl+F5.
+- Hacer `git pull` en Debian para traer los últimos cambios de `main` (`1bab982`, incluye fix UI/UX + descarga de DB/logs en panel) y reiniciar servicio / recargar con Ctrl+F5 según corresponda.
 - Confirmar que `backend/credentials.py` no se versiona y que la sesión admin usa `COOKIE_SECURE=False` solo en HTTP local/Tailscale sin HTTPS.
 ---
 
@@ -286,7 +286,7 @@ Implementado en frontend:
 - Huevos de pascua ocultados/quitados del frontend en esta etapa.
 
 **Falta / pendiente:**
-- Hacer `git pull` en Debian y recargar con **Ctrl+F5** para confirmar que cargue el fix (`c8091e4`).
+- Hacer `git pull` en Debian y recargar con **Ctrl+F5** para confirmar que cargue el fix UI/UX; reiniciar `estacion-meteo.service` para habilitar la descarga de DB/logs (`1bab982`).
 - Validar en navegador real: carga de datos por WS, botón **Ingresar**, hero/tabs, badges, brújula, arco solar, luna, medidores, ΔT/ΔP 3 h, export CSV, tooltip del gráfico.
 - (Nuevo) Dashboard consulta /health al cargar y muestra estado de estación/recuperación/fallback en el hero.
 - (Nuevo) Login muestra mensaje claro cuando no puede conectar con el backend (URL/IP/servicio).
@@ -304,7 +304,7 @@ Implementado en frontend:
 
 - Confirmar Tailscale en Debian (`tailscale status`, `sudo tailscale up`, `tailscale ip -4`), dejarlo al arranque y desactivar expiración de clave.
 - Confirmar acceso remoto por Tailscale tras `git pull` del fix frontend.
-- Diagnosticar por qué falla el login admin desde otra PC ("usuario o contraseña incorrecta"): ver verificación específica en sección 17 (hash base64 vs hex, `credentials.py` de Debian, bloqueo, cookie).
+- Login admin: corregido en Debian (hash hex en `credentials.py`). Si reaparece `401/429`, ver sección 17 (hash formato hex, `credentials.py` cargado, bloqueo, `COOKIE_SECURE=False` en HTTP).
 - Reproducir y diagnosticar "al provocar la alarma con secador de pelo se queda colgado": revisar consola navegador (F12), `/health`, bitácora, CPU/RAM del servicio y comportamiento WS/sonido.
 - Revisar bitácora si reaparece fallback a Open-Meteo con estación activa (causa no confirmada).
 - Confirmar backup automático SQLite en Debian y probar restauración/lectura de backup.
@@ -329,8 +329,8 @@ Implementado en frontend:
 dashboard servido por Debian por Tailscale/LAN y consultar auditoría y
 respaldos.
 
-**Estado:** causa principal identificada y corregida en local; **falta
-confirmar en Debian**.
+**Estado:** **verificado** (login OK en Debian). Descarga de DB/logs
+implementada; falta validar en Debian tras `git pull`.
 
 **Causa raíz verificada:**
 - Se generó `ADMIN_PASSWORD_HASH` con sal/digesto en **base64**, pero
@@ -341,19 +341,14 @@ confirmar en Debian**.
 - Corregido en local `backend/credentials.py` usando `hash_password()` y
   verificado con `credenciales_validas("admin", ...)` → `True`.
 
-**Pendiente para cerrar:**
-- Actualizar `ADMIN_PASSWORD_HASH` en
-  `/home/esteban/estacion_meteorologica/backend/credentials.py` de Debian
-  con el hash hex vigente y reiniciar `estacion-meteo.service`.
-- Si no existe `credentials.py` en Debian (solo `credentials.py.example`),
-  crearlo con MQTT + admin (no lo crea `git pull` porque está en
-  `.gitignore`).
-- Probar login con `admin` / contraseña vigente desde otra PC por
-  Tailscale (`http://100.102.139.96:8000`), verificar `/health` y revisar
-  `backend/logs/auditoria.log` (`login_ok`).
-- Confirmar `COOKIE_SECURE=False` en HTTP LAN/Tailscale sin HTTPS; si hay
-  bloqueo por intentos fallidos (`429`), esperar el `Retry-After`.
-- Resuelto: descarga directa desde el panel admin (solo con sesión) de los
-  respaldos `.db` y de `bitacora_estacion.txt`, `auditoria.log` y
-  `backend.log` vía `/api/v1/admin/descargar/{tipo}`; falta validar en
-  Debian tras `git pull`.
+**Cerrado:**
+- `backend/credentials.py` completo (MQTT EMQX + admin hash hex +
+  `COOKIE_SECURE=False`) copiado a Debian por USB y servicio reiniciado.
+- Login admin confirmado desde el dashboard.
+
+**Pendiente menor:**
+- Hacer `git pull` en Debian y reiniciar `estacion-meteo.service` para
+  habilitar la descarga de respaldos `.db` y logs (`bitacora_estacion.txt`,
+  `auditoria.log`, `backend.log`) desde el panel
+  (`/api/v1/admin/descargar/{tipo}`, commit `1bab982`), y validar descarga.
+- Si hay bloqueo por intentos fallidos (`429`), esperar `Retry-After`.
