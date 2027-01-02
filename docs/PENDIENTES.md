@@ -353,6 +353,7 @@ confirmar en Debian**.
   `backend/logs/auditoria.log` (`login_ok`).
 - Confirmar `COOKIE_SECURE=False` en HTTP LAN/Tailscale sin HTTPS; si hay
   bloqueo por intentos fallidos (`429`), esperar el `Retry-After`.
-- Opcional: agregar vista de solo lectura de `bitacora_estacion.txt` en el
-  panel admin (hoy solo se accede por SSH/archivo; `auditoria.log` ya se
-  ve en pestaña Sistema → "Auditoría reciente").
+- Resuelto: descarga directa desde el panel admin (solo con sesión) de los
+  respaldos `.db` y de `bitacora_estacion.txt`, `auditoria.log` y
+  `backend.log` vía `/api/v1/admin/descargar/{tipo}`; falta validar en
+  Debian tras `git pull`.

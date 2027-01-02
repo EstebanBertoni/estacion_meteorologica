@@ -890,6 +890,27 @@ footer {
   cursor: wait;
 }
 
+a.boton-panel {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  text-decoration: none;
+}
+
+.descargas-panel {
+  display: flex;
+  flex-direction: column;
+  gap: .5rem;
+  align-items: flex-start;
+}
+
+.lista-panel .enlace-descarga {
+  align-self: flex-start;
+  margin-top: .25rem;
+  font-size: .72rem;
+  padding: .25rem .6rem;
+}
+
 .boton-primario {
   background: linear-gradient(110deg, var(--brand-1), var(--brand-2));
   border-color: transparent;

@@ -1808,7 +1808,12 @@ async function cargarRespaldos() {
             const detalle = document.createElement("span");
             detalle.textContent =
                 `${formatearBytes(copia.bytes)} · ${formatearFecha(copia.modificado)}`;
-            item.append(nombre, detalle);
+            const enlace = document.createElement("a");
+            enlace.className = "boton-panel enlace-descarga";
+            enlace.href = `/api/v1/admin/descargar/respaldo?archivo=${encodeURIComponent(copia.archivo)}`;
+            enlace.download = copia.archivo;
+            enlace.textContent = "Descargar .db";
+            item.append(nombre, detalle, enlace);
             listaRespaldos.appendChild(item);
         });
     } catch (error) {
