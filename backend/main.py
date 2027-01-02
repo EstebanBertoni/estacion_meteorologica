@@ -1,6 +1,7 @@
 import asyncio
 import json
 import math
+import re
 import threading
 import time
 from contextlib import asynccontextmanager
@@ -23,6 +24,7 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
 from funciones.database import (
+    BACKUP_DIR,
     ZONA_LOCAL,
     init_db,
     insertar_medicion,
@@ -50,6 +52,7 @@ from funciones.auth import (
     ip_cliente,
     limpiar_fallos,
     listar_auditoria,
+    RUTA_AUDITORIA,
     obtener_sesion,
     registrar_auditoria,
     registrar_fallo,
@@ -2441,6 +2444,57 @@ async def admin_auditoria(
     """Eventos recientes de inicio de sesión y administración."""
     limite = max(1, min(limite, 300))
     return {"eventos": await asyncio.to_thread(listar_auditoria, limite)}
+
+
+@app.get("/api/v1/admin/descargar/{tipo}")
+async def admin_descargar(
+    tipo: str,
+    request: Request,
+    archivo: str = "",
+    sesion: dict = Depends(requiere_admin),
+):
+    """Descarga un respaldo SQLite o un log, validando nombre y ruta.
+
+    Solo se permite un conjunto cerrado de nombres; nunca se usa una ruta
+    arbitraria del usuario (evita path traversal). Cada descarga queda
+    registrada en la auditoría.
+    """
+    ip = ip_cliente(request)
+    if tipo == "respaldo":
+        if not re.fullmatch(r"estacion_meteo_\d{8}_\d{6}_\d{6}Z\.db", archivo):
+            raise HTTPException(status_code=400, detail="Nombre de respaldo inválido.")
+        ruta = (BACKUP_DIR / archivo).resolve()
+        if ruta.parent != BACKUP_DIR.resolve() or not ruta.is_file():
+            raise HTTPException(status_code=404, detail="Respaldo no encontrado.")
+        media_type = "application/vnd.sqlite3"
+        evento = "descarga_respaldo"
+    elif tipo == "log":
+        rutas_log = {
+            "bitacora_estacion.txt": BITACORA_RUTA,
+            "auditoria.log": RUTA_AUDITORIA,
+            "backend.log": BITACORA_RUTA.parent / "backend.log",
+        }
+        if archivo not in rutas_log:
+            raise HTTPException(status_code=400, detail="Nombre de log inválido.")
+        ruta = rutas_log[archivo].resolve()
+        if not ruta.is_file():
+            raise HTTPException(status_code=404, detail="Log no encontrado.")
+        media_type = "text/plain; charset=utf-8"
+        evento = "descarga_log"
+    else:
+        raise HTTPException(status_code=404, detail="Tipo de descarga desconocido.")
+
+    registrar_auditoria(
+        evento,
+        usuario=sesion.get("usuario"),
+        ip=ip,
+        detalle=archivo,
+    )
+    return FileResponse(
+        path=ruta,
+        media_type=media_type,
+        filename=archivo,
+    )
 
 
 @app.get("/")
